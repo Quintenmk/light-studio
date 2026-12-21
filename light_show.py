@@ -53,8 +53,8 @@ SPECS = {
     "surge_speed": (13, 5, 100, 1, "Speed (keys per second, average)", "Surge"),
     "surge_curve": (1.0, 1.0, 2.5, 0.05, "Acceleration (1 = steady, higher = faster in the middle)", "Surge"),
     "surge_gap": (1.3, 0.4, 3.0, 0.05, "Time between passes (s)", "Surge"),
-    "pulse_step": (0.06, 0.02, 0.3, 0.01, "Seconds per key the ring grows", "Pulse"),
-    "pulse_interval": (2.5, 0.3, 6.0, 0.1, "Time between pulses (s)", "Pulse"),
+    "pulse_step": (0.06, 0.05, 0.3, 0.01, "Seconds per key the ring grows", "Pulse"),
+    "pulse_interval": (2.5, 0.3, 3.0, 0.1, "Time between pulses (s)", "Pulse"),
     "pulse_thickness": (1.5, 0.5, 4.0, 0.1, "Ring thickness (keys)", "Pulse"),
 }
 MODE_NAMES = ["shot", "surge", "pulse"]
