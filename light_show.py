@@ -1,4 +1,4 @@
-"""Light show engine: shot, surge, stream and pulse effects over the stand, keyboard, Hue bars and mouse.
+"""Light show engine: shot, surge and pulse effects over the stand, keyboard, Hue bars and mouse.
 
 Light Studio (light_studio.py) is the window for this. It still runs on its own too:
 
@@ -7,7 +7,7 @@ Light Studio (light_studio.py) is the window for this. It still runs on its own 
     python light_show.py --check                          test the effects, touch no lights
 
 While it runs in a command window:
-    1 2 3 4  shot / surge / stream / pulse   P  next palette   + -  speed   A  background   Q  stop
+    1 2 3  shot / surge / pulse   P  next palette   + -  speed   A  background   Q  stop
 
 Every effect is worked out from the clock alone, so the Hue bars can be told in advance.
 Settings live in settings.json (Light Studio saves it).
@@ -53,14 +53,11 @@ SPECS = {
     "surge_speed": (13, 5, 100, 1, "Speed (keys per second, average)", "Surge"),
     "surge_curve": (1.0, 1.0, 2.5, 0.05, "Acceleration (1 = steady, higher = faster in the middle)", "Surge"),
     "surge_gap": (1.3, 0.4, 3.0, 0.05, "Time between passes (s)", "Surge"),
-    "stream_speed": (0.5, 0.1, 2.0, 0.05, "Speed", "Stream"),
-    "stream_gap": (0.42, 0.15, 1.0, 0.01, "Distance between pulses", "Stream"),
-    "stream_beam": (0.16, 0.0, 0.5, 0.01, "Beam glow", "Stream"),
     "pulse_step": (0.06, 0.02, 0.3, 0.01, "Seconds per key the ring grows", "Pulse"),
     "pulse_interval": (2.5, 0.3, 6.0, 0.1, "Time between pulses (s)", "Pulse"),
     "pulse_thickness": (1.5, 0.5, 4.0, 0.1, "Ring thickness (keys)", "Pulse"),
 }
-MODE_NAMES = ["shot", "surge", "stream", "pulse"]
+MODE_NAMES = ["shot", "surge", "pulse"]
 CHOICES = {
     "mode": ("shot", MODE_NAMES),
     "palette": ("plasma", [*PALETTES, "custom"]),
@@ -158,8 +155,8 @@ TAIL_FOLDS = 2.3  # a tail's length is where it has faded to a tenth: 2.3 times 
 S = Settings()
 S.load()
 # How wide a shot looks on the bars (1 = as on the keyboard); the slow fallback needs it wider
-HUE_LIVE_SPREAD = {"shot": 1.6, "surge": 1.3, "stream": 1.0, "pulse": 1.0}
-HUE_SPREAD = {"shot": 2.5, "surge": 1.8, "stream": 1.0, "pulse": 1.0}
+HUE_LIVE_SPREAD = {"shot": 1.6, "surge": 1.3, "pulse": 1.0}
+HUE_SPREAD = {"shot": 2.5, "surge": 1.8, "pulse": 1.0}
 
 
 
@@ -168,7 +165,7 @@ def stand_x():
 
 
 def hit_x():
-    """Where a surge or stream pulse reaches the mouse."""
+    """Where a surge reaches the mouse."""
     return S.positions["mouse"][0] - 0.01
 
 
@@ -386,21 +383,6 @@ class Ripple:
                         a[i] += g * self.color[i]
 
 
-class Beam:
-    """A faint band along a lane across the whole keyboard."""
-
-    def __init__(self, lane, color, power, width):
-        self.lane, self.color, self.power, self.width = lane, color, power, width
-
-    def apply(self, leds, acc):
-        for led, a in zip(leds, acc):
-            if led.kind == "key":
-                off = (led.y - self.lane(led.x)) / self.width
-                g = self.power * math.exp(-off * off)
-                for i in range(3):
-                    a[i] += g * self.color[i]
-
-
 class Pulse:
     """A ring growing out of the keyboard's middle; outer devices light up as it reaches them."""
 
@@ -532,40 +514,6 @@ def one_surge(now, k, start, pal, out):
                 Light(0, None, c, 0.6 * fade(arrive, 0.45), MOUSE_KINDS)]
 
 
-def stream_span():
-    """Where stream pulses start and end."""
-    return stand_x() - 0.11, hit_x() + 0.19
-
-
-def stream(t, pal):
-    interval = S.stream_gap / S.stream_speed
-    start_x, end_x = stream_span()
-    life = (end_x - start_x) / S.stream_speed
-    n = int(t // interval)
-    current = pal.event(n, n * interval)
-    spin = t * 2.2
-    out = [Beam(lane, current, S.stream_beam, 0.4),
-           Orbit(spin, 0.8, current, 0.35), Orbit(spin + math.pi, 0.8, current, 0.35),
-           Light(0, None, current, 0.15, MOUSE_KINDS)]
-    for k in range(max(0, n - int(life / interval) - 3), n + 1):
-        one_pulse(t - k * interval, k, k * interval, pal, out)
-    return out, current
-
-
-def one_pulse(now, k, launched, pal, out):
-    c, c2 = pal.event(k, launched), pal.event(k, launched, S.tail_shift)
-    speed = S.stream_speed
-    start_x, end_x = stream_span()
-    head = start_x + speed * now
-    if head < end_x:
-        out.append(Comet(head, lane, 0.1, 0.035, 0.38, c, c2, 1.0, 0.2))
-    out.append(Light(0, None, c, 0.45 * fade(now - (stand_x() - start_x) / speed, 0.12), STAND_KINDS))
-    arrive = now - (hit_x() - start_x) / speed
-    if arrive >= 0:
-        out += [Ripple(0.5, arrive * 2, 0.2, c2, 0.6 * fade(arrive, 0.3)),
-                Light(0, None, c, 0.4 * fade(arrive, 0.3), MOUSE_KINDS)]
-
-
 PULSE_CENTER = (9.25, 3.75)  # middle of the whole keyboard, in keys from its top-left corner
 PULSE_START = 1.0  # the ring starts 1 key wide
 PULSE_GLOW = 1.2  # seconds the outer devices keep glowing after the ring reaches them
@@ -591,7 +539,7 @@ def pulse(t, pal):
     return out, pal.event(shown, shown * interval)
 
 
-MODES = {"shot": shot, "surge": surge, "stream": stream, "pulse": pulse}
+MODES = {"shot": shot, "surge": surge, "pulse": pulse}
 
 
 class Show:
@@ -870,7 +818,7 @@ class Engine:
 
 
 # ---- command window -----------------------------------------------------------
-HELP = "Keys: 1 shot  2 surge  3 stream  4 pulse  |  P palette  |  + - speed  |  A background  |  Q stop"
+HELP = "Keys: 1 shot  2 surge  3 pulse  |  P palette  |  + - speed  |  A background  |  Q stop"
 
 
 def status_line(engine):
@@ -886,7 +834,7 @@ def handle_keys(engine):
             if key in ("\x00", "\xe0"):  # arrow and function keys come in two parts
                 msvcrt.getwch()
                 continue
-            if key in "1234":
+            if key in "123":
                 S.mode = MODE_NAMES[int(key) - 1]
                 engine.clock.restart()
             elif key == "p":
@@ -970,7 +918,7 @@ def check():
         print(f"\n{name}: render {times[len(times) // 2] * 1000:.2f} ms typical, "
               f"{times[-1] * 1000:.2f} ms worst (budget {1000 / FPS:.0f} ms)")
         print("  time  stand  keyboard, left to right   mouse  hue L R")
-        begin = {"shot": S.charge + shot_flight() + S.after, "surge": 3 * S.surge_gap, "stream": 5.0, "pulse": 0.0}[name]
+        begin = {"shot": S.charge + shot_flight() + S.after, "surge": 3 * S.surge_gap, "pulse": 0.0}[name]
         for step in range(22):
             t = begin + step * 0.06
             out = show.render(t, leds)

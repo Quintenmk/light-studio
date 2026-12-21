@@ -3,7 +3,7 @@
 One light show across a Corsair ST100 headphone stand, a SteelSeries Apex Pro TKL keyboard,
 a Razer Basilisk V3 mouse and two Philips Hue Play bars, on Windows.
 
-Run `pythonw light_studio.py` for the window: a live preview, four modes (Shot, Surge, Stream, Pulse),
+Run `pythonw light_studio.py` for the window: a live preview, three modes (Shot, Surge, Pulse),
 and settings that apply while the lights run. Drag the devices in the preview to match your desk.
 
 ## Files

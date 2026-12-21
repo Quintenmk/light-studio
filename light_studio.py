@@ -23,16 +23,15 @@ W, H = 1080, 330  # preview drawing size; it is scaled to fit the window
 KW = L.KEY_W * (W - 60)  # one key in the preview, in pixels
 TOP, DEPTH = 100, 6.25 * KW * 0.85  # keyboard's back edge, and one keyboard depth, in pixels
 
-MODE_TEXT = {"shot": "Shot", "surge": "Surge", "stream": "Stream", "pulse": "Pulse"}
+MODE_TEXT = {"shot": "Shot", "surge": "Surge", "pulse": "Pulse"}
 MODE_ABOUT = {
     "shot": "The stand charges up and fires a shot over the keyboard and Hue bars into the mouse.",
     "surge": "A wave that speeds up through the middle and slows down again near the mouse.",
-    "stream": "A steady flow of pulses moving at the same speed, with a faint beam between them.",
     "pulse": "A ring grows from the middle of the keyboard; then the stand, mouse and Hue bars light up.",
 }
 COLOR_ABOUT = {"drift": "All devices move slowly through the palette together.",
                "alternate": "Each shot, pass or pulse takes the next color of the palette."}
-TAB_OF_MODE = {"shot": "Shot", "surge": "Surge", "stream": "Stream", "pulse": "Pulse"}
+TAB_OF_MODE = {"shot": "Shot", "surge": "Surge", "pulse": "Pulse"}
 
 
 def seconds(v):
@@ -68,9 +67,6 @@ SLIDERS = {
     "surge_speed": ("Speed", lambda v: f"{v} keys/s", False),
     "surge_curve": ("Acceleration", plain(0.05), False),
     "surge_gap": ("Time between passes", seconds, False),
-    "stream_speed": ("Speed", plain(0.05), False),
-    "stream_gap": ("Distance between pulses", plain(0.01), False),
-    "stream_beam": ("Beam glow", plain(0.01), False),
     "pulse_step": ("Ring speed", lambda v: f"{1 / v:.1f} keys/s", True),
     "pulse_interval": ("Time between pulses", lambda v: f"{v:.1f} s", False),
     "pulse_thickness": ("Ring thickness", count("key"), False),
