@@ -208,6 +208,14 @@ class Palette:
             return self.stops[k % len(self.stops)]
         return self.smooth(start * S.color_drift + shift)
 
+    def between(self, k, start, following, f):
+        """Color on the way (f from 0 to 1) from shot k, started at `start`, to the next, at `following`."""
+        f = f * f * (3 - 2 * f)
+        a, b = self.event(k, start), self.event(k + 1, following)
+        color = mix(a, b, f)
+        level = (max(a) + (max(b) - max(a)) * f) / (max(color) or 1)  # halfway is as bright as the ends
+        return tuple(v * level for v in color)
+
 
 def mix(a, b, k):
     return tuple(x + (y - x) * k for x, y in zip(a, b))
@@ -426,16 +434,28 @@ def lane(_x):
 
 
 # ---- the modes: each turns a time into (effects, the color of the moment) -----------
+PAUSE_GLOW = 0.16  # extra background glow while the color changes between two shots
+
+
 def shot(t, pal):
-    out, cycle = [], S.charge + shot_flight() + S.after
+    out, hit = [], S.charge + shot_flight()
+    cycle = hit + S.after
     n = int(t // cycle)
+    now = t - n * cycle
+    # During the pause everything turns gradually into the next shot's color, however long the pause is
+    current = pal.between(n, n * cycle, (n + 1) * cycle, max(0.0, now - hit) / S.after)
     for k in (n - 1, n):
         if k >= 0:
-            one_shot(t - k * cycle, k, k * cycle, pal, out)
-    return out, pal.event(n, n * cycle)
+            one_shot(t - k * cycle, k, k * cycle, pal, current, out)
+
+    def rise(since):
+        return 1 - fade(since, 0.4)
+    glow = rise(now - hit) if now >= hit else rise(S.after) * fade(now, 0.4) if n else 0.0
+    out.append(Light(0, None, current, PAUSE_GLOW * glow))
+    return out, current
 
 
-def one_shot(now, k, start, pal, out):
+def one_shot(now, k, start, pal, current, out):
     c, c2 = pal.event(k, start), pal.event(k, start, S.tail_shift)
     charge, flight, curve = S.charge, shot_flight(), S.curve
     origin, end = stand_x(), S.positions["mouse"][0]
@@ -466,7 +486,7 @@ def one_shot(now, k, start, pal, out):
     since = fired - flight
     if since >= 0:  # the bullet is at the mouse: only the mouse lights up
         out += [Light(0, None, mix(c, WHITE, 0.3), 1.3 * fade(since, 0.1), MOUSE_KINDS),
-                Light(0, None, c, 0.9 * fade(since, 0.6), MOUSE_KINDS),
+                Light(0, None, current, 0.9 * fade(since, 0.6), MOUSE_KINDS),  # fades along with the color
                 Ripple(0.5, since * 2.0, 0.2, c2, fade(since, 0.45))]
 
 
