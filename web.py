@@ -61,8 +61,13 @@ class Handler(BaseHTTPRequestHandler):
             asked = json.loads(body)
             answer = self.server.window.app.do(asked.pop("action"), asked)
         except Exception as error:  # noqa: BLE001 - shown in the window instead of lost
+            paths.note(error)
             answer = {"error": f"{type(error).__name__}: {error}"}
         return self._reply(200, json.dumps(answer or {}).encode(), "application/json")
+
+    def _trouble(self, error):
+        return (f"Light Studio can't show your desk right now ({type(error).__name__}: {error}). It keeps trying. "
+                f"What went wrong is written down in {self.server.window.folder / 'errors.txt'}")
 
     def _events(self, page):
         """Everything the page shows: the state when it changes, and the colors 30 times a second."""
@@ -72,7 +77,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.close_connection = True
-        me, last, checked, version = object(), None, 0.0, None
+        me, last, checked, version, failed = object(), None, 0.0, None, 0
         window.viewers.add(me)
         try:
             self.wfile.write(b"retry: 500\n\n")  # ms until the page comes back after a hiccup
@@ -81,15 +86,18 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     if began - checked > 0.15 or version != app.hub.version:
                         checked, version = began, app.hub.version
-                        state = json.dumps(app.state())
+                        state, failed = json.dumps(app.state()), 0
                         if state != last:
                             last, text = state, f"event: state\ndata: {state}\n\n"
                     if page in window.hidden:
                         pause = 0.25
                     else:
                         text += f"data: {app.frame()}\n\n"
-                except Exception:  # noqa: BLE001 - one picture that fails must not close the window
-                    pause = 0.25
+                except Exception as error:  # noqa: BLE001 - one picture that fails must not close the window
+                    paths.note(error)
+                    pause, failed = 0.25, failed + 1
+                    if failed == 4:  # nothing to show for a second: say so
+                        last, text = None, f"event: trouble\ndata: {json.dumps(self._trouble(error))}\n\n"
                 self.wfile.write((text or ":\n\n").encode())  # always something, to notice that the page is gone
                 self.wfile.flush()
                 time.sleep(max(0.002, pause - (time.perf_counter() - began)))

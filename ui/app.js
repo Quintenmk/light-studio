@@ -51,6 +51,8 @@ async function act(action, args = {}) {
   return !answer.error;
 }
 let toastTimer;
+for (const kind of ["error", "unhandledrejection"]) // what goes wrong in this page is written down too
+  addEventListener(kind, e => { const it = e.reason || e.error; act("note", { text: `${it?.message || e.message || it}\n${it?.stack || ""}` }); });
 function toast(text) { $("toast").textContent = text; $("toast").hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { $("toast").hidden = true; }, 6000); }
 const device = id => S.devices.find(d => d.id === id);
 const onDesk = () => S.example.length ? S.example : S.devices.filter(d => d.on);
@@ -464,9 +466,12 @@ $("envName").addEventListener("click", () => menu($("envName"), [
   S.environments.length > 1 && ["Delete", async () => { if (await ask({ title: `Delete ${S.current}?`, text: "This can't be undone.", ok: "Delete" })) act("delete"); }],
 ].filter(x => x !== false)));
 
+const cover = text => { $("gone").hidden = !text; if (text) $("gone").firstElementChild.textContent = text; };
+const CLOSED = "Light Studio is closed.";
 const stream = new EventSource(`/events?key=${encodeURIComponent(KEY)}&page=${PAGE}`);
 stream.addEventListener("state", e => {
   S = JSON.parse(e.data);
+  cover("");
   if (!view) { firstCheck = !S.introduced; show(S.introduced ? "home" : "check"); } else render();
 });
 stream.onmessage = e => {
@@ -477,9 +482,10 @@ stream.onmessage = e => {
   colors = out;
 };
 let lost;
-stream.onerror = () => { lost = lost || setTimeout(() => { $("gone").hidden = false; stream.close(); window.close(); }, 3000); };
+stream.onerror = () => { lost = lost || setTimeout(() => { cover(CLOSED); stream.close(); window.close(); }, 3000); };
 const watch = () => act("watch", { page: PAGE, on: !document.hidden }); // minimized or covered: no need to send colors
 stream.onopen = () => { clearTimeout(lost); lost = null; if (document.hidden) watch(); };
-stream.addEventListener("bye", () => { stream.close(); $("gone").hidden = false; window.close(); });
+stream.addEventListener("bye", () => { stream.close(); cover(CLOSED); window.close(); });
+stream.addEventListener("trouble", e => cover(JSON.parse(e.data)));
 document.addEventListener("visibilitychange", watch);
 frame();

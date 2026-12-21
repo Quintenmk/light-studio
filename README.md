@@ -51,6 +51,7 @@ Good to know:
   when Windows starts.
 - Music finds beats in the bass. Missing some, or too many? That is what the Sensitivity slider is for.
 - Screen follows the main screen, upright only. Copy-protected video can show up as black, so the lights stay dark.
+- Something doesn't work? Light Studio writes down what goes wrong in `data/errors.txt`. That file stays on your PC.
 
 No lights at hand? Try a simulated desk:
 

@@ -49,6 +49,8 @@ class App:
             except OSError as error:  # a full or locked disk: say so, and keep trying
                 self.trouble = f"Your changes can't be saved right now ({error.strerror or error})"
                 self.dirty_at = time.perf_counter() + 2
+            except Exception as error:  # noqa: BLE001 - saving has to go on
+                paths.note(error)
             if not self.demo and time.perf_counter() - looked > 15:
                 try:
                     self.running_apps = blocking.running()
@@ -160,7 +162,7 @@ class App:
             return {"error": f"unknown action {action}"}
         with self.lock:
             answer = method(**args)
-        if action not in ("probe", "identify", "watch"):
+        if action not in ("probe", "identify", "watch", "note"):
             self.changed()
         return answer
 
@@ -328,6 +330,10 @@ class App:
         if not self.demo:
             desktop.start_along(bool(on))
             self.along = desktop.starts_along()
+
+    def do_note(self, text):
+        """Something went wrong in the page itself."""
+        paths.note(f"In the window: {text}")
 
     def do_watch(self, page, on):
         """A page that is minimized or covered needs no colors."""

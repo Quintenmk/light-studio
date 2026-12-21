@@ -2,11 +2,29 @@
 import json
 import os
 import time
+import traceback
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 DATA = HERE / "data"
 PROGRAM = Path("openrgb") / "OpenRGB Windows 64-bit"
+
+errors, noted = None, set()  # the file for what goes wrong; light_studio.py chooses it, so tests leave nothing behind
+
+
+def note(error):
+    """Write down what went wrong, each thing once: there is no console to show it. An exception, or a text."""
+    text = error[:4000] if isinstance(error, str) else "".join(traceback.format_exception(error))
+    if not errors or text in noted or len(noted) >= 50:
+        return
+    noted.add(text)
+    try:
+        errors.parent.mkdir(parents=True, exist_ok=True)
+        full = errors.exists() and errors.stat().st_size > 200_000
+        with open(errors, "w" if full else "a", encoding="utf-8") as file:
+            file.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}\n{text.rstrip()}\n\n")
+    except OSError:
+        pass
 
 
 def find(name):

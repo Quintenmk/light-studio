@@ -7,7 +7,9 @@
 Python finds and drives the lights; the window is a page (ui/) that only this program can talk to.
 """
 import argparse
+import sys
 import tempfile
+import threading
 from pathlib import Path
 
 import hue
@@ -18,17 +20,25 @@ from hub import Hub, Store
 from web import Window
 
 
+def write_down_errors(folder):
+    """Normally there is no console, and what goes wrong would be gone without a trace."""
+    paths.errors = folder / "errors.txt"
+    sys.excepthook = lambda *e: (paths.note(e[1]), sys.__excepthook__(*e))
+    threading.excepthook = lambda e: (paths.note(e.exc_value), threading.__excepthook__(e))
+    sys.unraisablehook = lambda e: (paths.note(e.exc_value), sys.__unraisablehook__(e))  # while Windows calls us
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--demo", choices=list(sim.SETUPS), help="simulated devices instead of real ones")
     parser.add_argument("--background", action="store_true", help="turn the lights on without opening the window")
     parser.add_argument("--no-window", action="store_true", help="only print the address of the page")
     options = parser.parse_args()
+    folder = Path(tempfile.mkdtemp(prefix="light-studio-demo-")) if options.demo else paths.DATA
+    write_down_errors(folder)
     if options.demo:
-        folder = Path(tempfile.mkdtemp(prefix="light-studio-demo-"))
         hub = Hub(Store(folder / "studio.json", old=dict), [lambda h: sim.Sim(h, options.demo, delay=0.3)], exclusive=False)
     else:
-        folder = paths.DATA
         if Window.already_open(folder, show=not options.background):
             return
         from apex import Apex

@@ -6,6 +6,8 @@ for a moment and is never saved or sent anywhere.
 import threading
 import time
 
+import paths
+
 
 class Reader:
     IDLE = 2.0  # seconds after the last question before it stops reading
@@ -34,7 +36,8 @@ class Reader:
         while self.wanted():
             try:
                 self.follow()
-            except Exception:  # noqa: BLE001 - unplugged, locked, in use: say so and try again
+            except Exception as error:  # noqa: BLE001 - unplugged, locked, in use: say so and try again
+                paths.note(error)
                 self.message = self.TROUBLE
                 time.sleep(1)
         self.message = ""

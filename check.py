@@ -486,7 +486,8 @@ def check_closing():
 
 
 def check_stream():
-    """One picture that fails does not close the window; a covered window gets no colors."""
+    """One picture that fails does not close the window; a covered window gets no colors; lasting trouble is
+    shown, and written down once."""
     h = open_hub(sim.Sim)
     window = Window(App(h, "full desk"), FOLDER)
     threading.Thread(target=window.server.serve_forever, daemon=True).start()
@@ -502,6 +503,14 @@ def check_stream():
     assert b"data:" not in kinds(6)
     window.app.do("watch", {"page": "p1", "on": True})
     assert until(lambda: b"data:" in kinds(1))
+    paths.errors, state = FOLDER / "errors.txt", window.app.state
+    window.app.state = lambda: {}["no such thing"]
+    assert until(lambda: page.readline() == b"event: trouble\n") and b"KeyError" in page.readline()
+    window.app.state = state
+    assert until(lambda: page.readline() == b"event: state\n"), "the desk never came back"
+    window.app.do("note", {"text": "x is not defined"})
+    text, paths.errors = paths.errors.read_text(encoding="utf-8"), None
+    assert text.count("KeyError") == 1 and "In the window: x is not defined" in text
     window.closing.set()
     rest = page.read()
     assert b"event: bye" in rest

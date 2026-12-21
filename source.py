@@ -7,6 +7,8 @@ there is something to light, and gives them back afterwards.
 import threading
 import time
 
+import paths
+
 
 class Lost(Exception):
     """A device or connection went away; the source tries again by itself."""
@@ -103,6 +105,8 @@ class Source:
                     frames += 1
                     pause = 1 / self.RATE
             except Exception as error:  # noqa: BLE001 - one broken source must never stop the show
+                if not isinstance(error, Lost):  # something it didn't expect
+                    paths.note(error)
                 self.controlling = set()
                 try:
                     self.drop()
