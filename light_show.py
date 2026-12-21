@@ -434,9 +434,6 @@ def lane(_x):
 
 
 # ---- the modes: each turns a time into (effects, the color of the moment) -----------
-PAUSE_GLOW = 0.16  # extra background glow while the color changes between two shots
-
-
 def shot(t, pal):
     out, hit = [], S.charge + shot_flight()
     cycle = hit + S.after
@@ -447,11 +444,6 @@ def shot(t, pal):
     for k in (n - 1, n):
         if k >= 0:
             one_shot(t - k * cycle, k, k * cycle, pal, current, out)
-
-    def rise(since):
-        return 1 - fade(since, 0.4)
-    glow = rise(now - hit) if now >= hit else rise(S.after) * fade(now, 0.4) if n else 0.0
-    out.append(Light(0, None, current, PAUSE_GLOW * glow))
     return out, current
 
 
