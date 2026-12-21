@@ -1,0 +1,19 @@
+# Secret: the access keys of your own Hue Bridge. Never commit this.
+hue.json
+
+# Personal state: Light Studio saves this on its own
+settings.json
+
+# Downloaded program, its config and logs
+openrgb/
+openrgb-download/
+openrgb-config/
+
+# Leftovers from testing
+*.off
+*.out.txt
+*.err.txt
+*.log
+
+__pycache__/
+*.pyc
