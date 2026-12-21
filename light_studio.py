@@ -53,26 +53,26 @@ def plain(step):
     return lambda v: f"{v:.{decimals}f}"
 
 
-# name: (label, short hint, how the value is shown, slider runs high-to-low)
+# name: (label, how the value is shown, slider runs high-to-low)
 SLIDERS = {
-    "brightness": ("Brightness", "stand, keyboard and mouse", lambda v: f"{v * 100:.0f}%", False),
-    "hue_brightness": ("Hue bars", "", lambda v: f"{v * 100:.0f}%", False),
-    "color_drift": ("Drift speed", "how fast the colors change", plain(0.005), False),
-    "tail_shift": ("Tail color shift", "tail vs. head color", plain(0.01), False),
-    "charge": ("Charge-up", "stand builds up", seconds, False),
-    "flight": ("Flight time", "stand to mouse", seconds, False),
-    "after": ("Pause after the hit", "", lambda v: f"{v:.1f} s", False),
-    "curve": ("Acceleration", "1 = steady, higher = speeds up", plain(0.05), False),
-    "shot_tail": ("Tail length", "", plain(0.01), False),
-    "shot_rows": ("Width", "key rows lit", count("row"), False),
-    "surge_time": ("Time per pass", "", lambda v: f"{v:.1f} s", False),
-    "surge_gap": ("Time between passes", "", seconds, False),
-    "stream_speed": ("Speed", "", plain(0.05), False),
-    "stream_gap": ("Distance between pulses", "avoid 0.30 and 0.60", plain(0.01), False),
-    "stream_beam": ("Beam glow", "line between the pulses", plain(0.01), False),
-    "pulse_step": ("Ring speed", "", lambda v: f"{1 / v:.1f} keys/s", True),
-    "pulse_interval": ("Time between pulses", "", lambda v: f"{v:.1f} s", False),
-    "pulse_thickness": ("Ring thickness", "", count("key"), False),
+    "brightness": ("Brightness", lambda v: f"{v * 100:.0f}%", False),
+    "hue_brightness": ("Hue bars", lambda v: f"{v * 100:.0f}%", False),
+    "color_drift": ("Drift speed", plain(0.005), False),
+    "tail_shift": ("Tail color shift", plain(0.01), False),
+    "charge": ("Charge-up", lambda v: f"{v:.1f} s", False),
+    "shot_speed": ("Bullet speed", lambda v: f"{v} keys/s", False),
+    "after": ("Pause after the hit", lambda v: f"{v:.1f} s", False),
+    "curve": ("Acceleration", plain(0.05), False),
+    "tail_keys": ("Tail length", count("key"), False),
+    "shot_rows": ("Width", count("row"), False),
+    "surge_time": ("Time per pass", lambda v: f"{v:.1f} s", False),
+    "surge_gap": ("Time between passes", seconds, False),
+    "stream_speed": ("Speed", plain(0.05), False),
+    "stream_gap": ("Distance between pulses", plain(0.01), False),
+    "stream_beam": ("Beam glow", plain(0.01), False),
+    "pulse_step": ("Ring speed", lambda v: f"{1 / v:.1f} keys/s", True),
+    "pulse_interval": ("Time between pulses", lambda v: f"{v:.1f} s", False),
+    "pulse_thickness": ("Ring thickness", count("key"), False),
 }
 
 
@@ -98,13 +98,11 @@ class Slider(tk.Frame):
         _, low, high, step, _, _ = L.SPECS[name]
         self.name, self.low, self.high, self.step = name, low, high, step
         self.integer = isinstance(L.SPECS[name][0], int)
-        text, hint, self.fmt, self.reverse = SLIDERS[name]
+        text, self.fmt, self.reverse = SLIDERS[name]
         self.on_change = on_change
         top = tk.Frame(self, bg=PANEL)
         top.pack(fill="x")
         tk.Label(top, text=text, bg=PANEL, fg=FG, font=("Segoe UI", 10)).pack(side="left")
-        if hint:
-            tk.Label(top, text=hint, bg=PANEL, fg=DIM, font=("Segoe UI", 9)).pack(side="left", padx=(8, 0))
         self.number = tk.Label(top, bg=PANEL, fg=VALUE, font=("Segoe UI Semibold", 10))
         self.number.pack(side="right")
         self.track = tk.Canvas(self, height=22, bg=PANEL, highlightthickness=0, cursor="hand2")

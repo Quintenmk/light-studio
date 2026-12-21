@@ -44,11 +44,11 @@ SPECS = {
     "hue_brightness": (0.6, 0.0, 1.0, 0.05, "Hue bars brightness", "General"),
     "color_drift": (0.015, 0.0, 0.2, 0.005, "Smooth colors: how fast they drift", "Colors"),
     "tail_shift": (0.04, 0.0, 0.3, 0.01, "Smooth colors: tail color shift", "Colors"),
-    "charge": (0.7, 0.1, 2.0, 0.05, "Charge-up time (s)", "Shot"),
-    "flight": (1.0, 0.2, 3.0, 0.05, "Flight time (s)", "Shot"),
-    "after": (1.4, 0.2, 4.0, 0.1, "Time after the flight (s)", "Shot"),
-    "curve": (1.15, 0.6, 2.5, 0.05, "Acceleration (1 = steady, higher = speeds up)", "Shot"),
-    "shot_tail": (0.06, 0.02, 0.3, 0.01, "Tail length", "Shot"),
+    "charge": (0.8, 0.2, 7.8, 0.2, "Charge-up time (s)", "Shot"),
+    "shot_speed": (25, 5, 100, 1, "Bullet speed (keys per second, average)", "Shot"),
+    "after": (1.4, 0.2, 4.0, 0.1, "Pause after the hit (s)", "Shot"),
+    "curve": (1.0, 1.0, 2.5, 0.05, "Acceleration (1 = steady, higher = speeds up)", "Shot"),
+    "tail_keys": (7, 1, 25, 1, "Tail length (keys)", "Shot"),
     "shot_rows": (3.0, 1.0, 6.0, 0.5, "Width (key rows lit)", "Shot"),
     "surge_time": (2.5, 0.6, 5.0, 0.1, "Time per pass (s)", "Surge"),
     "surge_gap": (1.3, 0.4, 3.0, 0.05, "Time between passes (s)", "Surge"),
@@ -105,12 +105,18 @@ class Settings:
             data = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return
+        # Settings from before the shot had a speed and a tail in keys
+        if "flight" in data and "shot_speed" not in data:
+            data["shot_speed"] = round(0.99 / KEY_W / data["flight"])
+        if "shot_tail" in data and "tail_keys" not in data:
+            data["tail_keys"] = round((data["shot_tail"] + 0.05) / KEY_W * TAIL_FOLDS)
         for name in self.names():
             if name in data:
                 value = data[name]
                 if name in SPECS:
-                    low, high = SPECS[name][1:3]
-                    value = type(SPECS[name][0])(min(high, max(low, value)))
+                    default, low, high, step = SPECS[name][:4]
+                    value = low + round((min(high, max(low, value)) - low) / step) * step
+                    value = type(default)(round(value, 6))
                 elif name in CHOICES and value not in CHOICES[name][1]:
                     continue
                 elif name == "positions":
@@ -140,14 +146,16 @@ def clamp_position(device, x, y):
     return [min(high, max(low, x)), min(front, max(back, y))]
 
 
+TAU = 2 * math.pi
+KEY_W, KEY_H = (KEYS_X[1] - KEYS_X[0]) / 18.25, 1 / 6.25  # one key, in path units and in rows
+TAIL_FOLDS = 2.3  # a tail's length is where it has faded to a tenth: 2.3 times its e-folding length
+
 S = Settings()
 S.load()
 # How wide a shot looks on the bars (1 = as on the keyboard); the slow fallback needs it wider
 HUE_LIVE_SPREAD = {"shot": 1.6, "surge": 1.3, "stream": 1.0, "pulse": 1.0}
 HUE_SPREAD = {"shot": 2.5, "surge": 1.8, "stream": 1.0, "pulse": 1.0}
 
-TAU = 2 * math.pi
-KEY_W, KEY_H = (KEYS_X[1] - KEYS_X[0]) / 18.25, 1 / 6.25  # one key, in path units and in rows
 
 
 def stand_x():
@@ -155,8 +163,15 @@ def stand_x():
 
 
 def hit_x():
-    """Where a shot reaches the mouse."""
+    """Where a surge or stream pulse reaches the mouse."""
     return S.positions["mouse"][0] - 0.01
+
+
+def shot_flight():
+    """Seconds a bullet takes from the stand to the mouse."""
+    return (S.positions["mouse"][0] - stand_x()) / KEY_W / S.shot_speed
+
+
 WHITE = (1.0, 1.0, 1.0)
 STAND_KINDS, MOUSE_KINDS = {"ring", "stand_logo"}, {"strip", "mouse_logo", "wheel"}
 
@@ -274,13 +289,16 @@ def layout():
 class Comet:
     """A bright head with a tail that cools from the head color to the tail color."""
 
-    def __init__(self, head, lane, tail, front, width, color, tail_color, power, heat, floor=0.3):
+    def __init__(self, head, lane, tail, front, width, color, tail_color, power, heat, floor=0.3, end=None):
         self.head, self.lane, self.tail, self.front, self.width = head, lane, tail, front, width
         self.color, self.tail_color, self.power, self.heat = color, tail_color, power, heat
         self.floor = floor  # how bright the rows outside the lane still are
+        self.end = end  # nothing from here on is lit, nor the mouse: the bullet stops there
 
     def apply(self, leds, acc):
         for led, a in zip(leds, acc):
+            if self.end is not None and (led.x >= self.end or led.kind in MOUSE_KINDS):
+                continue
             tail, front = self.tail * led.spread, self.front * led.spread
             d = self.head - led.x
             if d > tail * 7 or d < -front * 4:
@@ -352,25 +370,6 @@ class Ripple:
                         a[i] += g * self.color[i]
 
 
-class Shock:
-    """A ring spreading over the keyboard, measured in keys."""
-
-    def __init__(self, x, y, radius, thickness, color, power):
-        self.x, self.y, self.radius, self.thickness, self.color, self.power = x, y, radius, thickness, color, power
-
-    def apply(self, leds, acc):
-        if self.power < 0.002:
-            return
-        for led, a in zip(leds, acc):
-            if led.kind == "key":
-                dist = math.hypot((led.x - self.x) / KEY_W, (led.y - self.y) / KEY_H)
-                d = (dist - self.radius) / self.thickness
-                if d * d < 9:
-                    g = self.power * math.exp(-d * d)
-                    for i in range(3):
-                        a[i] += g * self.color[i]
-
-
 class Beam:
     """A faint band along a lane across the whole keyboard."""
 
@@ -425,7 +424,7 @@ def lane(_x):
 
 # ---- the modes: each turns a time into (effects, the color of the moment) -----------
 def shot(t, pal):
-    out, cycle = [], S.charge + S.flight + S.after
+    out, cycle = [], S.charge + shot_flight() + S.after
     n = int(t // cycle)
     for k in (n - 1, n):
         if k >= 0:
@@ -435,14 +434,8 @@ def shot(t, pal):
 
 def one_shot(now, k, start, pal, out):
     c, c2 = pal.event(k, start), pal.event(k, start, S.tail_shift)
-    charge, flight, curve = S.charge, S.flight, S.curve
-    origin, hit = stand_x(), hit_x()
-    start_x, end_x = origin - 0.03, hit + 0.09
-
-    def pos(s):
-        return start_x + (end_x - start_x) * s ** curve
-    hit_s = ((hit - start_x) / (end_x - start_x)) ** (1 / curve)
-    t_hit = charge + flight * hit_s
+    charge, flight, curve = S.charge, shot_flight(), S.curve
+    origin, end = stand_x(), S.positions["mouse"][0]
 
     if now < charge:  # charging: two lights spin faster and faster round the stand
         k_ = now / charge
@@ -456,21 +449,20 @@ def one_shot(now, k, start, pal, out):
     fired = now - charge
     out += [Light(origin - 0.01, 0.08, mix(c, WHITE, 0.2), 1.5 * fade(fired, 0.1)),  # muzzle flash
             Light(0, None, c, 0.6 * fade(fired, 0.35), STAND_KINDS)]
-    if now < t_hit + 0.3:
-        s = min(fired / flight, hit_s)
-        rush = curve * s ** (curve - 1)  # faster = longer tail
-        power = 1.3 if now < t_hit else 1.3 * fade(now - t_hit, 0.06)
-        # half the lit rows either side of the middle reach half brightness; other rows stay nearly dark
-        width = S.shot_rows / 2 * KEY_H / 0.83
-        out.append(Comet(pos(s), lane, S.shot_tail + 0.05 * rush, 0.03, width, c, c2, power, 0.3, floor=0.04))
 
-    since = now - t_hit
-    if since >= 0:  # impact: mouse flashes, a ring bounces back over the keyboard, the bars flash
+    # The bullet. Past the mouse the head only moves on so its tail runs into the mouse; `end` keeps it dark there
+    s = fired / flight
+    head = origin + (end - origin) * (s ** curve if s < 1 else 1 + curve * (s - 1))
+    # half the lit rows either side of the middle reach half brightness; other rows stay nearly dark
+    width = S.shot_rows / 2 * KEY_H / 0.83
+    out.append(Comet(head, lane, S.tail_keys * KEY_W / TAIL_FOLDS, 0.03, width, c, c2, 1.3, 0.3,
+                     floor=0.04, end=end))
+
+    since = fired - flight
+    if since >= 0:  # the bullet is at the mouse: only the mouse lights up
         out += [Light(0, None, mix(c, WHITE, 0.3), 1.3 * fade(since, 0.1), MOUSE_KINDS),
                 Light(0, None, c, 0.9 * fade(since, 0.6), MOUSE_KINDS),
-                Ripple(0.5, since * 2.0, 0.2, c2, fade(since, 0.45)),
-                Shock(KEYS_X[1], lane(KEYS_X[1]), since * 18, 1.6, c2, 0.8 * fade(since, 0.4)),
-                Light(0, None, c, 0.8 * fade(since, 0.45), {"hue"})]
+                Ripple(0.5, since * 2.0, 0.2, c2, fade(since, 0.45))]
 
 
 def smooth(s):
@@ -956,7 +948,7 @@ def check():
         print(f"\n{name}: render {times[len(times) // 2] * 1000:.2f} ms typical, "
               f"{times[-1] * 1000:.2f} ms worst (budget {1000 / FPS:.0f} ms)")
         print("  time  stand  keyboard, left to right   mouse  hue L R")
-        begin = {"shot": S.charge + S.flight + S.after, "surge": 3 * S.surge_gap, "stream": 5.0, "pulse": 0.0}[name]
+        begin = {"shot": S.charge + shot_flight() + S.after, "surge": 3 * S.surge_gap, "stream": 5.0, "pulse": 0.0}[name]
         for step in range(22):
             t = begin + step * 0.06
             out = show.render(t, leds)
