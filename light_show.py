@@ -384,32 +384,34 @@ class Ripple:
 
 
 class Pulse:
-    """A ring growing out of the keyboard's middle; outer devices light up as it reaches them."""
+    """A glow that grows from the keyboard's middle until it is as thick as the ring, then lets go of
+    the middle and travels outwards as a ring; outer devices light up as its front reaches them."""
 
-    def __init__(self, x, y, radius, color):
-        self.x, self.y, self.radius, self.color = x, y, radius, color
+    def __init__(self, x, y, front, color):
+        self.x, self.y, self.front, self.color = x, y, front, color
 
     def apply(self, leds, acc):
-        r, thick = self.radius, S.pulse_thickness
+        front, thick = self.front, S.pulse_thickness
+        back = front - thick  # below 0 while it still grows: then there is no hole in the middle yet
         for led, a in zip(leds, acc):
             if led.kind == "none":
                 continue
-            if led.kind == "key":
-                d = math.hypot((led.x - self.x) / KEY_W, (led.y - self.y) / KEY_H)
-                if d >= r or S.pulse_style == "ring":
-                    g = math.exp(-((d - r) / thick) ** 2)
-                else:  # filled: the area behind the edge keeps glowing and fades
-                    g = math.exp(-(r - d) / (thick * 3))
-            else:  # outer devices: straight-line distance across the desk, in keys
-                d = math.hypot((led.x - self.x) / KEY_W, (led.y - self.y) / KEY_H)
-                if r < d:
-                    g = math.exp(-((d - r) / thick) ** 2)  # the edge arriving
-                else:  # reached: glow, then fade, and let go just before the next pulse arrives,
-                    # so a device shows one pulse's color and never a mix of several
-                    since = (r - d) * S.pulse_step
-                    next_edge = S.pulse_interval - 1.5 * thick * S.pulse_step  # next ring starts to show
-                    handover = min(1.0, max(0.0, (next_edge - since) / PULSE_HANDOVER))
-                    g = math.exp(-since / PULSE_GLOW) * handover
+            # straight-line distance from the middle, in keys
+            d = math.hypot((led.x - self.x) / KEY_W, (led.y - self.y) / KEY_H)
+            if d > front:
+                g = math.exp(-((d - front) / PULSE_EDGE) ** 2)
+            elif led.kind != "key":  # reached: glow, then fade, and let go just before the next pulse
+                # arrives, so a device shows one pulse's color and never a mix of several
+                since = (front - d) * S.pulse_step
+                next_edge = S.pulse_interval - 2 * PULSE_EDGE * S.pulse_step  # next ring starts to show
+                handover = min(1.0, max(0.0, (next_edge - since) / PULSE_HANDOVER))
+                g = math.exp(-since / PULSE_GLOW) * handover
+            elif d >= back:
+                g = 1.0
+            elif S.pulse_style == "ring":
+                g = math.exp(-((back - d) / PULSE_EDGE) ** 2)
+            else:  # filled: the area behind the ring keeps glowing and fades
+                g = math.exp(-(back - d) / (thick * 3))
             if g > 0.002:
                 for i in range(3):
                     a[i] += g * self.color[i]
@@ -515,7 +517,7 @@ def one_surge(now, k, start, pal, out):
 
 
 PULSE_CENTER = (9.25, 3.75)  # middle of the whole keyboard, in keys from its top-left corner
-PULSE_START = 1.0  # the ring starts 1 key wide
+PULSE_EDGE = 0.4  # how softly the ring's edges end, in keys
 PULSE_GLOW = 1.2  # seconds the outer devices keep glowing after the ring reaches them
 PULSE_HANDOVER = 0.12  # seconds an outer device takes to let go of a color before the next pulse
 
@@ -524,17 +526,17 @@ def pulse(t, pal):
     x, y = KEYS_X[0] + KEY_W * PULSE_CENTER[0], PULSE_CENTER[1] * KEY_H
     reach = [math.hypot((px - x) / KEY_W, (py - y) / KEY_H) for px, py in S.positions.values()]
     farthest = 3 + max(reach)  # keys to the farthest device
-    life = max(0.0, farthest - PULSE_START) * S.pulse_step + 4 * PULSE_GLOW
+    life = farthest * S.pulse_step + 4 * PULSE_GLOW
     interval = S.pulse_interval
     n = int(t // interval)
     out = []
     for k in range(max(0, n - int(life / interval) - 1), n + 1):
         now = t - k * interval
         if 0 <= now <= life:
-            out.append(Pulse(x, y, PULSE_START + now / S.pulse_step, pal.event(k, k * interval)))
+            out.append(Pulse(x, y, now / S.pulse_step, pal.event(k, k * interval)))
     # The background glow takes a pulse's color only once its ring reaches the outer devices,
     # so it never tints them with the next color while they still show the last one
-    arrives = max(0.0, min(reach) - PULSE_START) * S.pulse_step
+    arrives = min(reach) * S.pulse_step
     shown = n if t - n * interval >= arrives else max(0, n - 1)
     return out, pal.event(shown, shown * interval)
 
