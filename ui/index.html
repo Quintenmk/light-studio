@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Light Studio</title>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main id="home" class="screen" hidden></main>
+<main id="check" class="screen" hidden></main>
+<main id="env" class="screen" hidden>
+  <header class="top">
+    <button id="back" class="back"><span aria-hidden="true">&#8249;</span> Menu</button>
+    <button id="envName" class="envname" aria-haspopup="menu"></button>
+    <p id="status" class="status" role="status"></p>
+    <button id="go" class="primary go"></button>
+  </header>
+  <section id="stage" class="stage">
+    <canvas id="desk"></canvas>
+    <div id="tools" class="tools" hidden></div>
+    <div id="tour" class="tour" hidden></div>
+  </section>
+  <nav class="bars" role="tablist">
+    <button id="barEffects" role="tab">Effects</button>
+    <button id="barSettings" role="tab">Settings</button>
+  </nav>
+  <section id="panel" class="panel"></section>
+</main>
+<div id="gone" class="gone" hidden><p>Light Studio is closed.</p></div>
+<div id="toast" class="toast" role="alert" hidden></div>
+<dialog id="dialog"></dialog>
+<script src="/draw.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

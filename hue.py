@@ -16,7 +16,7 @@ import urllib.request
 
 import paths
 from hue_stream import Dtls
-from shapes import Light, Unit
+from shapes import Unit
 from source import Lost, Source
 
 FILE = paths.DATA / "hue.json"  # holds the keys of your bridge: private, never in the repository
@@ -85,11 +85,10 @@ def press_button(bridge, stop, wait=45):
 
 
 def saved():
-    """The saved connection; the first time, take over the one version 4 made."""
+    """The saved connection; the first time, take over an earlier version's."""
     conf = paths.read_json(FILE)
     if conf is None:
-        old = paths.find("hue.json")
-        conf = paths.read_json(old) if old else None
+        conf = paths.earlier("hue.json")
     return conf if conf and all(conf.get(k) for k in ("bridge", "key", "clientkey")) else None
 
 
@@ -128,6 +127,7 @@ def area_units(bridge_id, area, services, devices):
     """One unit per lamp in the area, with one light per channel."""
     owner = {s["id"]: s.get("owner", {}).get("rid") for s in services}
     names = {d["id"]: d["metadata"]["name"] for d in devices}
+    types = {d["id"]: d["metadata"].get("archetype") for d in devices}
     lamps = {}
     for channel in area["channels"][:MOST_CHANNELS]:
         members = channel.get("members") or [{}]
@@ -136,16 +136,11 @@ def area_units(bridge_id, area, services, devices):
     units = []
     for rid, channels in lamps.items():
         # in the room: x from -1 (left) to 1 (right), y from -1 to 1 (at the screen)
-        spots = [(9.125 + 13.4 * c["position"]["x"], 3.1 - 5 * c["position"]["y"]) for c in channels]
+        spots = [(9.125 + 11 * c["position"]["x"], 3.1 - 6 * c["position"]["y"]) for c in channels]
         x, y = (sum(v) / len(spots) for v in zip(*spots))
-        if len(channels) == 1:
-            lights = [Light()]
-        elif max(abs(a - x) + abs(b - y) for a, b in spots) < 0.5:  # all on one spot: draw it as a strip
-            lights = [Light((i - (len(channels) - 1) / 2) * 1.5, t=i / (len(channels) - 1)) for i in range(len(channels))]
-        else:
-            lights = [Light(a - x, b - y, t=i / (len(channels) - 1)) for i, (a, b) in enumerate(spots)]
-        units.append(Unit(f"hue|{bridge_id}|{rid}", names.get(owner.get(rid), "Hue light"), "light", lights,
-                          sparse=True, spot=(x, y), addr=[c["channel_id"] for c in channels]))
+        lamp = owner.get(rid)
+        units.append(Unit(f"hue|{bridge_id}|{rid}", names.get(lamp, "Hue light"), "light", [("Lamp", len(channels), None)],
+                          lamp=types.get(lamp), sparse=True, spot=(x, y), addr=[c["channel_id"] for c in channels]))
     return units
 
 
@@ -212,7 +207,7 @@ class Hue(Source):
             if self._find_again():
                 raise Lost("The Hue bridge has a new address; connecting again") from None
             raise Lost("The Hue bridge does not answer") from None
-        if not self.conf.get("id"):  # taken over from version 4: remember which bridge it is
+        if not self.conf.get("id"):  # taken over from an earlier version: remember which bridge it is
             info = about(self.conf["bridge"])
             if info:
                 self.conf = {**self.conf, "id": info["id"]}

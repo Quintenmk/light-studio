@@ -5,9 +5,10 @@ import time
 from ctypes import wintypes as W
 
 import effects
+import models
 import paths
 from effects import Place, Scene, Settings
-from shapes import extent, guess_spot
+from shapes import box, make_room, usual_spot
 
 FILE = paths.DATA / "studio.json"
 MINE = {"keyboard", "mouse", "mouse mat", "headset", "headset stand", "light", "keypad", "led strip", "speaker",
@@ -29,51 +30,46 @@ def new_environment():
     return {"devices": {}, "start": None, "end": None, "center": None, "settings": Settings().dump()}
 
 
-def from_version_4():
-    """Version 4's settings and positions become the first environment."""
-    file = paths.find("settings.json")
-    old = paths.read_json(file) if file else None
-    if not old:
-        return None
-    env, spots = new_environment(), old.get("positions") or {}
-    env["settings"] = Settings(old).dump()
-    names = {"stand": "Corsair ST100 RGB", "mouse": "Razer Basilisk V3"}
-    try:
-        for key, name in names.items():
-            if key in spots:
-                x, y = spots[key]
-                env["devices"][f"name|{name}"] = {
-                    "name": name, "on": True, "x": round((x - 0.16) * effects.P, 2), "y": round(y * 6.25, 2), "turn": 0}
-        hue = [spots[k] for k in ("hue_left", "hue_right") if k in spots]
-        env["hue_spots"] = [[round((x - 0.16) * effects.P, 2), round(y * 6.25, 2)] for x, y in hue]
-    except (TypeError, ValueError):
-        env["devices"], env["hue_spots"] = {}, []
-    return env
+def from_before():
+    """Take over what an earlier version saved: version 5's environments, or version 4's settings."""
+    old = paths.earlier("studio.json")
+    if old and isinstance(old.get("environments"), dict):
+        return {k: old.get(k) for k in ("environments", "current", "close_apps")}
+    old = paths.earlier("settings.json")
+    if old:
+        return {"environments": {"My desk": {**new_environment(), "settings": Settings(old).dump()}},
+                "close_apps": ["Hue Sync", "Corsair iCUE"]}
+    return {}
 
 
 class Store:
     """Every saved environment, in data/studio.json."""
 
-    def __init__(self, file=FILE, old=from_version_4):
+    def __init__(self, file=FILE, old=from_before):
         self.file = file
         data = paths.read_json(file)
-        self.first_time = data is None
         if data is None and file.exists():  # damaged: keep it aside instead of overwriting it
             file.replace(file.with_suffix(".broken.json"))
-        data = data or {}
+            data = {}
+        if data is None:
+            data = old() or {}
+            for env in (data.get("environments") or {}).values():
+                if isinstance(env, dict):  # devices are drawn at their real size now, so they need more room
+                    env["tidy"] = True
+        self.introduced = bool(data.get("introduced"))
+        looks = data.get("looks")
+        self.looks = looks if isinstance(looks, dict) else {}  # types and light places you set, per device
         self.environments = {}
         for name, env in (data.get("environments") or {}).items():
             if isinstance(env, dict):
                 self.environments[name] = {**new_environment(), **env}
         if not self.environments:
-            taken = old() if self.first_time else None
-            self.environments["My desk"] = taken or new_environment()
+            self.environments["My desk"] = new_environment()
         self.current = data.get("current")
         if self.current not in self.environments:
             self.current = next(iter(self.environments))
-        self.close_apps = data.get("close_apps")
-        if self.close_apps is None:  # version 4 always closed these two
-            self.close_apps = ["Hue Sync", "Corsair iCUE"] if self.environment["devices"] else []
+        apps = data.get("close_apps")
+        self.close_apps = apps if isinstance(apps, list) else []
 
     @property
     def environment(self):
@@ -81,7 +77,8 @@ class Store:
 
     def save(self):
         paths.write_json(self.file, {"current": self.current, "environments": self.environments,
-                                     "close_apps": self.close_apps})
+                                     "close_apps": self.close_apps, "looks": self.looks,
+                                     "introduced": self.introduced})
 
 
 class Hub:
@@ -90,15 +87,15 @@ class Hub:
         self.store = store or Store()
         self.settings = Settings(self.store.environment["settings"])
         self.clock, self.scene, self.version = Clock(), Scene([]), 0
-        self.lit, self.identify = False, {}
+        self.lit, self.identify, self.probe = False, {}, None
         self.exclusive, self._claim = exclusive, None
         self.sources = [make(self) for make in sources]
 
     # ---- what the sources ask ----
     def wants(self, uid):
         """Should this device be lit right now?"""
-        until = self.identify.get(uid)
-        if until and time.monotonic() < until:
+        now, probe = time.monotonic(), self.probe
+        if self.identify.get(uid, 0) > now or (probe and probe[0] == uid and probe[2] > now):
             return True
         return self.lit and uid in self.scene.places
 
@@ -107,21 +104,23 @@ class Hub:
         now, scene, s = time.monotonic(), self.scene, self.settings
         out, leds, parts = [], [], []
         for unit in units:
-            place = scene.places.get(unit.id)
-            if self.identify.get(unit.id, 0) > now:  # blink white: "this is me"
+            place, probe = scene.places.get(unit.id), self.probe
+            if probe and probe[0] == unit.id and probe[2] > now:  # one light at a time, to point out where it is
+                out.append((unit, [(1.0, 1.0, 1.0) if i == probe[1] else (0.0, 0.0, 0.0) for i in range(unit.count)]))
+            elif self.identify.get(unit.id, 0) > now:  # blink white: "this is me"
                 on = (now * 2.5) % 1 < 0.6
-                out.append((unit, [(1.0, 1.0, 1.0) if on else (0.0, 0.0, 0.0)] * len(unit.lights)))
-            elif place and self.lit and len(place.leds) == len(unit.lights):
+                out.append((unit, [(1.0, 1.0, 1.0) if on else (0.0, 0.0, 0.0)] * unit.count))
+            elif place and self.lit and len(place.leds) == unit.count:
                 parts.append((len(out), len(leds)))
                 out.append((unit, None))
                 leds += place.leds
             else:
-                out.append((unit, [(0.0, 0.0, 0.0)] * len(unit.lights)))
+                out.append((unit, [(0.0, 0.0, 0.0)] * unit.count))
         if leds:
             lit = effects.render(scene, s, self.clock.at(now + ahead), leds)
             for at, first in parts:
                 unit = out[at][0]
-                out[at] = unit, lit[first:first + len(unit.lights)]
+                out[at] = unit, lit[first:first + unit.count]
         return out
 
     def leds(self, unit, colors):
@@ -143,23 +142,43 @@ class Hub:
             env = self.store.environment
             devices, found = env["devices"], self.units()
             self._rename(devices, found)
-            taken = []
             for unit in found:
-                if unit.id in devices and devices[unit.id].get("x") is not None:
-                    d = devices[unit.id]
-                    taken.append((d["x"], d["y"], *(max(a, b) for a, b in zip(extent(unit.lights), (1.3, 0.8)))))
-            first = not env.get("seen_devices")
-            for unit in sorted(found, key=lambda u: u.kind != "keyboard"):
+                models.dress(unit, self.store.looks.get(unit.id))
+            tidy, first = env.get("tidy"), not env.get("seen_devices")
+            taken = []
+            # the keyboard first: everything else stands around it. Then what already has a place
+            order = sorted(found, key=lambda u: (u.kind != "keyboard", u.kind != "mouse mat", devices.get(u.id, {}).get("x") is None))
+            for unit in order:
                 d = devices.setdefault(unit.id, {})
                 if d.get("name") is None:
                     d.update(name=unit.name, turn=0, new=not first, on=first and unit.usable and unit.kind in MINE)
-                if d.get("x") is None and unit.lights:
-                    spots = env.get("hue_spots")
-                    if spots and unit.id.startswith("hue|"):
-                        d["x"], d["y"] = spots.pop(0)
-                    else:
-                        d["x"], d["y"] = guess_spot(unit, taken)
-                    taken.append((d["x"], d["y"], *(max(a, b) for a, b in zip(extent(unit.lights), (1.3, 0.8)))))
+                if not unit.usable or not unit.lights:
+                    continue
+                turn = d.get("turn", 0)
+                if unit.kind == "mouse mat":  # lies under the mouse, so it takes no room
+                    if d.get("x") is None:
+                        d["x"], d["y"] = usual_spot(unit)
+                    continue
+                if d.get("x") is None:
+                    d["x"], d["y"] = make_room(unit, usual_spot(unit), turn, taken)
+                elif tidy and unit.id not in env.get("tidied", []):
+                    d["x"], d["y"] = make_room(unit, (d["x"], d["y"]), turn, taken)
+                    env.setdefault("tidied", []).append(unit.id)
+                taken.append((d["x"], d["y"], *box(unit, turn)))
+            self.rebuild()
+
+    def look_of(self, uid, **values):
+        """You said what a device is, or where its lights are. None goes back to what was detected."""
+        with self.lock:
+            look = {**self.store.looks.get(uid, {}), **values}
+            look = {k: v for k, v in look.items() if v}
+            if look:
+                self.store.looks[uid] = look
+            else:
+                self.store.looks.pop(uid, None)
+            for unit in self.units():
+                if unit.id == uid:
+                    models.dress(unit, look)
             self.rebuild()
 
     @staticmethod
@@ -180,8 +199,10 @@ class Hub:
         """The first search is over: from now on, anything unknown is announced as new."""
         with self.lock:
             env = self.store.environment
-            if not env.get("seen_devices") and any(u.lights for u in self.units()):
+            if (env.get("tidy") or not env.get("seen_devices")) and any(u.lights for u in self.units()):
                 env["seen_devices"] = True
+                env.pop("tidy", None)
+                env.pop("tidied", None)
                 self.save()
 
     def rebuild(self):
@@ -305,7 +326,7 @@ class Hub:
 
     def close(self):
         self.lit = False
-        self.identify = {}
+        self.identify, self.probe = {}, None
         for source in self.sources:
             source.closing.set()
             source.wake()

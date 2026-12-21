@@ -1,4 +1,5 @@
 """Everything OpenRGB supports: a small SDK client (protocol 3) and the source built on it."""
+import re
 import select
 import socket
 import struct
@@ -7,7 +8,7 @@ import time
 
 import apex
 import paths
-from shapes import Light, Unit, extent, keys, ring, strip, underglow
+from shapes import Unit
 from source import Lost, Source
 
 HOST, PORT, PROTOCOL = "127.0.0.1", 6742, 3
@@ -146,56 +147,31 @@ class Client:
         self.sock.close()
 
 
-# ---- from what OpenRGB reports to shapes ---------------------------------------------
-def zone_lights(device, zone):
-    if zone.matrix:
-        width, height, cells = zone.matrix
-        return keys(cells, width, height, zone.count)
-    word = zone.name.lower()
-    if zone.count >= 4 and (device.kind in ("headset stand", "cooler") or "ring" in word or "fan" in word):
-        return ring(zone.count)
-    if zone.count > 1 and device.kind == "mouse":
-        return underglow(zone.count)
-    return strip(zone.count)
+# ---- from what OpenRGB reports to units ---------------------------------------------
+def usb_number(device):
+    """The maker and model number of a USB device, like 1532:0099."""
+    found = re.search(r"VID_([0-9A-F]{4})&PID_([0-9A-F]{4})", device.location, re.I)
+    return f"{found[1]}:{found[2]}".lower() if found else None
 
 
 def units_of(device, uid):
     """A device is one unit, but every strip you connect yourself (a motherboard header) is its own."""
     live = device.live()
-    note = "" if live else "can't show moving effects, so it keeps its own light"
+    note = "" if live else "This device can't show moving effects."
     body, spots, at, out = [], [], 0, []
     for number, zone in enumerate(device.zones):
         if zone.least != zone.most:
-            lights = strip(zone.count) if zone.count else []
-            out.append(Unit(f"{uid}|zone {number}", f"{device.name}: {zone.name}", "led strip", lights,
-                            resizable=zone.most, usable=live and zone.count > 0,
-                            note=note or ("" if zone.count else "how many LEDs does this strip have?"),
-                            addr=(device.index, len(device.leds), at, zone.count, number)))
+            out.append(Unit(f"{uid}|zone {number}", f"{device.name}: {zone.name}", "led strip",
+                            [(zone.name, zone.count, None)], resizable=zone.most, usable=live and zone.count > 0,
+                            note=note, addr=(device.index, len(device.leds), at, zone.count, number)))
         else:
-            body.append((zone, zone_lights(device, zone)))
+            body.append((zone.name, zone.count, zone.matrix))
             spots += range(at, at + zone.count)
         at += zone.count
-    if not spots:
-        if not out:
-            out.append(Unit(uid, device.name, device.kind, [], usable=False, note="OpenRGB sees it, but no lights on it"))
-        return out
-    grid = device.kind in ("keyboard", "keypad") and any(z.matrix for z, _ in body)
-    below = max((extent(part)[1] for zone, part in body if zone.matrix), default=0.0)
-    lights, extra = [], 0
-    single = sum(z.count == 1 for z, _ in body)
-    for zone, part in body:
-        if grid and not zone.matrix:  # a light bar on a keyboard: in front of the keys
-            part = [Light(l.dx, l.dy + below + 1.0, t=l.t) for l in part]
-        elif zone.count == 1 and single > 1:  # logo and wheel: next to each other instead of on one spot
-            part = [Light((extra - (single - 1) / 2) * -0.8, 0.0)]
-            extra += 1
-        elif not zone.matrix and len(body) > 1 and part and part[0].angle is None and zone.count > 1 \
-                and device.kind != "mouse":  # several strips: below each other
-            part = [Light(l.dx, l.dy + extra * 1.0, t=l.t) for l in part]
-            extra += 1
-        lights += part
-    out.insert(0, Unit(uid, device.name, device.kind, lights, grid=grid, usable=live, note=note,
-                       addr=(device.index, len(device.leds), spots, None, None)))
+    if spots or not out:
+        out.insert(0, Unit(uid, device.name, device.kind, body, [device.leds[i] for i in spots], usb_number(device),
+                           usable=live and bool(spots), note=note or ("" if spots else "It has no lights to control."),
+                           addr=(device.index, len(device.leds), spots, None, None)))
     return out
 
 

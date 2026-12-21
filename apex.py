@@ -9,7 +9,7 @@ import os
 import re
 
 import paths
-from shapes import Light, Unit
+from shapes import Unit
 from source import Lost, Source
 
 DLL = paths.find(paths.PROGRAM / "hidapi-hotplug.dll")
@@ -58,27 +58,18 @@ except OSError:
 
 OPENRGB_NAME = "SteelSeries Apex Pro TKL"
 
-# Physical key positions: (row, x of the first key, key codes); one key is 1 wide
-ROWS = [
-    (0.0, 0, [0x29]), (0.0, 2, [0x3A, 0x3B, 0x3C, 0x3D]), (0.0, 6.5, [0x3E, 0x3F, 0x40, 0x41]),
-    (0.0, 11, [0x42, 0x43, 0x44, 0x45]), (0.0, 15.25, [0x46, 0x47, 0x48]),
-    (1.25, 0, [0x35, *range(0x1E, 0x28), 0x2D, 0x2E, 0x2A]), (1.25, 15.25, [0x49, 0x4A, 0x4B]),
-    (2.25, 0.25, [0x2B]), (2.25, 1.5, [0x14, 0x1A, 0x08, 0x15, 0x17, 0x1C, 0x18, 0x0C, 0x12, 0x13, 0x2F, 0x30, 0x31]),
-    (2.25, 15.25, [0x4C, 0x4D, 0x4E]),
-    (3.25, 0.4, [0x39]), (3.25, 1.75, [0x04, 0x16, 0x07, 0x09, 0x0A, 0x0B, 0x0D, 0x0E, 0x0F, 0x33, 0x34, 0x32]),
-    (3.25, 13.4, [0x28]),
-    (4.25, 0.2, [0xE1, 0x64]), (4.25, 2.25, [0x1D, 0x1B, 0x06, 0x19, 0x05, 0x11, 0x10, 0x36, 0x37, 0x38]),
-    (4.25, 13.1, [0xE5]), (4.25, 16.25, [0x52]),
-    (5.25, 0.1, [0xE0]), (5.25, 1.35, [0xE3]), (5.25, 2.6, [0xE2]), (5.25, 6, [0x2C]),
-    (5.25, 10.1, [0xE6]), (5.25, 11.35, [0xE7]), (5.25, 12.6, [0xF0]), (5.25, 13.85, [0xE4]),
-    (5.25, 15.25, [0x50, 0x51, 0x4F]),
-]
-KEY_POS = {code: (x + i + 0.5, row + 0.5) for row, x, codes in ROWS for i, code in enumerate(codes)}
-LIT = [code for code in KEYS if code in KEY_POS]  # the others are listed by the keyboard but not on a TKL
-
-
-def lights():
-    return [Light(KEY_POS[c][0] - 18.25 / 2, KEY_POS[c][1] - 6.25 / 2, w=5.8 if c == 0x2C else 0.86) for c in LIT]
+# The standard name of each key code; models.py knows where those keys are
+NAMES = {**{0x04 + i: c for i, c in enumerate("ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890")},
+         0x28: "Enter", 0x29: "Escape", 0x2A: "Backspace", 0x2B: "Tab", 0x2C: "Space", 0x2D: "-", 0x2E: "=",
+         0x2F: "[", 0x30: "]", 0x31: "\\ (ANSI)", 0x33: ";", 0x34: "'", 0x35: "`", 0x36: ",", 0x37: ".", 0x38: "/",
+         0x39: "Caps Lock", **{0x3A + i: f"F{i + 1}" for i in range(12)}, 0x46: "Print Screen", 0x47: "Scroll Lock",
+         0x48: "Pause/Break", 0x49: "Insert", 0x4A: "Home", 0x4B: "Page Up", 0x4C: "Delete", 0x4D: "End",
+         0x4E: "Page Down", 0x4F: "Right Arrow", 0x50: "Left Arrow", 0x51: "Down Arrow", 0x52: "Up Arrow",
+         0xE0: "Left Control", 0xE1: "Left Shift", 0xE2: "Left Alt", 0xE3: "Left Windows", 0xE4: "Right Control",
+         0xE5: "Right Shift", 0xE6: "Right Alt", 0xE7: "Right Windows", 0xF0: "Menu"}
+LIT = [code for code in KEYS if code in NAMES]  # the others are listed by the keyboard but not on a TKL
+# Keys only the European version has follow the key next to them, as it can't be told apart
+TWINS = {0x32: 0x34, 0x64: 0xE1}
 
 
 def present():
@@ -152,7 +143,8 @@ class Apex(Source):
             if self.keyboard:
                 raise Lost("the keyboard was unplugged")
             return []
-        return [Unit("apex|1614", OPENRGB_NAME, "keyboard", lights(), grid=True)]
+        return [Unit("apex|1614", OPENRGB_NAME, "keyboard",
+                     [("Keyboard", len(LIT), (len(LIT), 1, list(range(len(LIT)))))], [NAMES[c] for c in LIT])]
 
     def take(self, units):
         if not self.keyboard:
@@ -163,7 +155,7 @@ class Apex(Source):
         leds = self.hub.leds(unit, colors)
         if leds != self.last:  # nothing to send while it stays the same
             by_key = dict(zip(LIT, leds))
-            self.keyboard.colors([by_key.get(code, (0, 0, 0)) for code in KEYS])
+            self.keyboard.colors([by_key.get(TWINS.get(code, code), (0, 0, 0)) for code in KEYS])
             self.last = leds
 
     def release(self):

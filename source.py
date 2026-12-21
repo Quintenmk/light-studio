@@ -66,8 +66,8 @@ class Source:
             self.thread.join(12)
 
     def _set_units(self, units, message=""):
-        changed = [(u.id, len(u.lights), u.usable, u.note) for u in units] != \
-                  [(u.id, len(u.lights), u.usable, u.note) for u in self.units]
+        changed = [(u.id, u.count, u.usable, u.note) for u in units] != \
+                  [(u.id, u.count, u.usable, u.note) for u in self.units]
         if changed:
             self.units = units
         else:  # same devices: keep them, but take over fresh addresses

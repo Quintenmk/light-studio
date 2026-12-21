@@ -8,7 +8,7 @@ import io
 import subprocess
 import time
 
-FANS = "also controls fans and pumps: they fall back to their built-in speed when it closes"
+FANS = "also controls fans and pumps: they usually fall back to their built-in speed when it closes"
 MOUSE = "also holds mouse, key and macro settings"
 # name: (its programs, what you should know before closing it)
 APPS = {

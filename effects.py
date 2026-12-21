@@ -6,7 +6,7 @@ every device can be told in advance what to show. Distances are in keys (see sha
 """
 import math
 
-from shapes import TAU, WIDE, extent, turned
+from shapes import TAU, WIDE, turned
 
 PALETTES = {
     "plasma": [(0, 90, 255), (140, 0, 255), (255, 0, 170), (0, 200, 255)],
@@ -156,8 +156,8 @@ class Place:
             self.leds.append(led)
         self.half_w = max((abs(dx) for dx, _ in spots), default=0.0)
         self.half_d = max((abs(dy) for _, dy in spots), default=0.0)
-        self.long = 2 * max(self.half_w, self.half_d) > WIDE  # Pulse travels across it
-        self.wide = 2 * self.half_w > WIDE                    # Shot and Surge travel across it
+        self.long = not unit.whole and 2 * max(self.half_w, self.half_d) > WIDE  # Pulse travels across it
+        self.wide = not unit.whole and 2 * self.half_w > WIDE  # Shot and Surge travel across it
 
 
 class Scene:
@@ -187,8 +187,9 @@ class Scene:
         self.boards = boards
         if first.wide or first is last:
             self.muzzle = self.start_u - first.half_w
-        elif boards:
-            self.muzzle = min(led.u for p in boards for led in p.leds)
+        elif boards:  # or at another device before it; lone lamps don't count
+            self.muzzle = min(led.u for p in between if not p.unit.sparse for led in p.leds
+                              if p in boards or led.u > self.start_u)
         else:
             ahead = [led.u for p in places if p is not first for led in p.leds if led.u > self.start_u]
             self.muzzle = min(ahead, default=self.start_u)
@@ -305,7 +306,8 @@ class Ring:
         front, thick, s = self.front, self.s.pulse_thickness, self.s
         back = front - thick  # below 0 while it still grows: then there is no hole in the middle yet
         for led, a in zip(leds, acc):
-            d = math.hypot(led.x - self.x, led.y - self.y)
+            spot = led if led.place.long else led.place  # a small device lights up as one
+            d = math.hypot(spot.x - self.x, spot.y - self.y)
             if d > front:
                 g = math.exp(-((d - front) / PULSE_EDGE) ** 2)
             elif not led.place.long:  # reached: glow, then fade, and let go just before the next pulse
