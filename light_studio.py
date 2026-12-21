@@ -7,9 +7,11 @@
 Python finds and drives the lights; the window is a page (ui/) that only this program can talk to.
 """
 import argparse
+import shutil
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 import hue
@@ -26,6 +28,15 @@ def write_down_errors(folder):
     sys.excepthook = lambda *e: (paths.note(e[1]), sys.__excepthook__(*e))
     threading.excepthook = lambda e: (paths.note(e.exc_value), threading.__excepthook__(e))
     sys.unraisablehook = lambda e: (paths.note(e.exc_value), sys.__unraisablehook__(e))  # while Windows calls us
+
+
+def tidy(folder):
+    """Remove what a simulated desk saved, unless something went wrong. The browser may need a moment to let go."""
+    for _ in range(15):
+        if not folder.exists() or paths.errors.exists():
+            return
+        shutil.rmtree(folder, ignore_errors=True)
+        time.sleep(0.2)
 
 
 def main():
@@ -55,6 +66,8 @@ def main():
     finally:
         app.close()
         window.closed.set()
+        if options.demo:
+            tidy(folder)
 
 
 if __name__ == "__main__":

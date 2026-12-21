@@ -3,9 +3,11 @@
 
 Uses simulated devices, and pretend OpenRGB and Hue connections that speak the real protocols.
 """
+import atexit
 import json
 import math
 import os
+import shutil
 import socket
 import struct
 import sys
@@ -36,6 +38,7 @@ from sound import Ears
 from web import Window
 
 FOLDER = Path(tempfile.mkdtemp(prefix="light-studio-check-"))
+atexit.register(shutil.rmtree, FOLDER, ignore_errors=True)
 
 
 def store(name="studio", old=dict):
