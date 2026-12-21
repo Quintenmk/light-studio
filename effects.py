@@ -1,8 +1,9 @@
-"""The effects: Shot, Surge and Pulse, for any set of devices.
+"""The effects: Shot, Surge, Pulse, Music and Screen, for any set of devices.
 
 Nothing here knows a brand or a model. Each effect only looks at where each light is and at the route:
-the device it starts from and the device it ends at. Everything is worked out from the clock alone, so
-every device can be told in advance what to show. Distances are in keys (see shapes.py).
+the device it starts from and the device it ends at. Everything is worked out from the clock, so every
+device can be told in advance what to show; Music and Screen also follow what live.py hears and sees.
+Distances are in keys (see shapes.py).
 """
 import math
 
@@ -34,8 +35,13 @@ SPECS = {
     "pulse_step": (0.06, 0.05, 0.3, 0.01, "Pulse"),
     "pulse_interval": (2.5, 0.3, 3.0, 0.1, "Pulse"),
     "pulse_thickness": (1.5, 0.5, 4.0, 0.1, "Pulse"),
+    "music_sense": (0.5, 0.0, 1.0, 0.05, "Music"),
+    "music_speed": (60, 10, 150, 5, "Music"),
+    "music_hold": (0.4, 0.1, 1.5, 0.05, "Music"),
+    "screen_calm": (0.15, 0.0, 1.0, 0.05, "Screen"),
+    "screen_boost": (1.5, 1.0, 2.5, 0.1, "Screen"),
 }
-MODE_NAMES = ["shot", "surge", "pulse"]
+MODE_NAMES = ["shot", "surge", "pulse", "music", "screen"]
 CHOICES = {
     "mode": ("shot", MODE_NAMES),
     "palette": ("plasma", [*PALETTES, "custom"]),
@@ -203,6 +209,33 @@ class Scene:
         else:
             xs, ys = [led.x for led in self.leds] or [0], [led.y for led in self.leds] or [0]
             self.cx, self.cy = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
+        self._areas = {}
+
+    def areas(self, columns, rows):
+        """The part of the screen each light looks at, when the picture is spread out over the whole desk:
+        light -> (left, right, top, bottom) in cells of a picture this big."""
+        known = self._areas.get((columns, rows))
+        if known is None:
+            across, deep = ([getattr(led, axis) for led in self.leds] for axis in "xy")
+            known = {}
+            for led in self.leds:
+                reach = SEES["lamp" if led.sparse else "key" if led.lane is not None else "light"]
+                left, right = cells(led.x, min(across), max(across), reach[0], columns)
+                known[led] = left, right, *cells(led.y, min(deep), max(deep), reach[1], rows)
+            self._areas = {(columns, rows): known}
+        return known
+
+
+SEES = {"key": (0.04, 0.09), "light": (0.07, 0.13), "lamp": (0.18, 0.35)}  # how far, as part of the screen
+
+
+def cells(at, low, high, reach, count):
+    """From and up to which cell a light looks, along one side of the picture."""
+    if high - low < 1:  # everything stands in one line: look at all of it
+        return 0, count
+    middle = (at - low) / (high - low)
+    first = min(count - 1, int(max(0.0, middle - reach) * count))
+    return first, max(first + 1, math.ceil(min(1.0, middle + reach) * count))
 
 
 # ---- building blocks: each adds its light to the LEDs it reaches -------------------
@@ -325,13 +358,36 @@ class Ring:
                     a[i] += g * self.color[i]
 
 
+class Beats:
+    """The rings of the last beats. Each light shows the newest one that has reached it, so colors never pile up."""
+
+    def __init__(self, scene, s, rings, glow):  # rings: (seconds since the beat, strength, color), oldest first
+        self.x, self.y, self.s, self.rings, self.glow = scene.cx, scene.cy, s, rings, glow
+
+    def apply(self, leds, acc):
+        speed, hold, glow = self.s.music_speed, self.s.music_hold, self.glow
+        for led, a in zip(leds, acc):
+            spot = led if led.place.long else led.place  # a small device lights up as one
+            away = math.hypot(spot.x - self.x, spot.y - self.y)
+            light = (0.0, 0.0, 0.0)
+            for since, power, color in self.rings:
+                behind = since * speed - away  # how far the ring is past this light
+                if behind < -3 * PULSE_EDGE:
+                    continue
+                cover = 1.0 if behind >= 0 else math.exp(-(behind / PULSE_EDGE) ** 2)
+                level = glow + (power - glow) * math.exp(-max(0.0, behind) / speed / hold)
+                light = mix(light, [v * level for v in color], cover)
+            for i in range(3):
+                a[i] += light[i]
+
+
 # ---- the modes: each turns a time into (effects, the color of the moment) -----------
 def shot_flight(sc, s):
     """Seconds a bullet takes from the start to the end of its route."""
     return max(0.15, (sc.target - sc.muzzle) / s.shot_speed)
 
 
-def shot(sc, s, t, pal):
+def shot(sc, s, t, pal, _live):
     out, hit = [], s.charge + shot_flight(sc, s)
     cycle = hit + s.after
     n = int(t // cycle)
@@ -400,7 +456,7 @@ def surge_span(sc, s):
     return begin, end, (end - begin) / s.surge_speed
 
 
-def surge(sc, s, t, pal):
+def surge(sc, s, t, pal, _live):
     gap = s.surge_gap
     n = int(t // gap)
     current = pal.event(n, n * gap)
@@ -432,7 +488,7 @@ def one_surge(sc, s, now, k, start, pal, out):
                 Glow(0, None, c, 0.6 * fade(since, 0.45), lambda led: led.place is last)]
 
 
-def pulse(sc, s, t, pal):
+def pulse(sc, s, t, pal, _live):
     small = [math.hypot(p.x - sc.cx, p.y - sc.cy) for p in sc.places.values() if not p.long]
     farthest = 3 + max(math.hypot(led.x - sc.cx, led.y - sc.cy) for led in sc.leds)
     life = farthest * s.pulse_step + 4 * PULSE_GLOW
@@ -450,14 +506,44 @@ def pulse(sc, s, t, pal):
     return out, pal.event(shown, shown * interval)
 
 
-MODES = {"shot": shot, "surge": surge, "pulse": pulse}
+def music(sc, s, t, pal, live):
+    """Every beat sends out a ring from where Pulse starts; what it leaves behind swells with the sound."""
+    beats, _bass, loud = live.heard(t, s.music_sense)
+    glow = AMBIENT * (0.75 + 0.25 * math.sin(TAU * t / 7)) + 0.2 * loud
+    rings = [(max(0.0, since), 0.55 + 0.45 * power, pal.event(k, at)) for since, power, k, at in reversed(beats)]
+    # before the first beat, and under the oldest ring: the color that came before it
+    before = pal.event(beats[-1][2] - 1, beats[-1][3]) if beats else pal.event(0, t)
+    return [Beats(sc, s, [(1e6, glow, before), *rings], glow)], (0.0, 0.0, 0.0)
 
 
-def render(scene, s, t, leds):
+MODES = {"shot": shot, "surge": surge, "pulse": pulse, "music": music}
+
+
+def screen(sc, s, leds, live):
+    """Every light takes the color of the part of the screen it stands for. Dark scenes stay dark."""
+    picture = live.picture(s.screen_calm)
+    if not picture:
+        return [(0.0, 0.0, 0.0)] * len(leds)
+    columns, rows, *sums = picture
+    areas, out = sc.areas(columns, rows), []
+    for led in leds:
+        left, right, top, bottom = areas[led]
+        r, g, b, weight = (part[bottom][right] - part[top][right] - part[bottom][left] + part[top][left] for part in sums)
+        gray = (r + g + b) / 3
+        color = [min(1.0, max(0.0, (gray + (v - gray) * s.screen_boost) / weight / 255)) for v in (r, g, b)]
+        bright = max(color)
+        # brightness follows the strongest channel, so mixed colors aren't dimmed more than pure ones
+        out.append(tuple(bright ** 0.7 * (v / bright) ** 0.9 for v in color) if bright > 0.004 else (0.0, 0.0, 0.0))
+    return out
+
+
+def render(scene, s, t, leds, live=None):
     """Colors (0 to 1) for these LEDs of the scene at show time t."""
     if not leds:
         return []
-    parts, current = MODES[s.mode](scene, s, max(0.0, t), Palette(s))
+    if s.mode == "screen":
+        return screen(scene, s, leds, live)
+    parts, current = MODES[s.mode](scene, s, max(0.0, t), Palette(s), live)
     parts.append(Glow(0, None, current, AMBIENT * (0.75 + 0.25 * math.sin(TAU * t / 7))))
     acc = [[0.0, 0.0, 0.0] for _ in leds]
     for part in parts:

@@ -83,13 +83,21 @@ footer.end { margin-top: auto; display: flex; gap: 20px; align-items: center; co
 .effects { display: grid; grid-template-columns: 250px 1fr 300px; height: 100%; }
 .effects > div { padding: 18px 22px; overflow: auto; }
 .effects > div + div { border-left: 1px solid var(--line); }
-.mode { display: block; width: 100%; text-align: left; background: none; padding: 11px 14px; margin-bottom: 4px; }
+.mode { display: block; width: 100%; text-align: left; background: none; padding: 6px 14px; }
+.mode + .mode { margin-top: 2px; }
 .mode b { display: block; font-size: 15px; font-weight: 600; }
 .mode span { color: var(--dim); }
 .mode[aria-pressed=true] { background: var(--hover); box-shadow: inset 3px 0 0 var(--text); }
 .sliders { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 18px 32px; align-content: start; }
 .slider label { display: flex; justify-content: space-between; margin-bottom: 6px; }
 .slider output { color: var(--dim); font-variant-numeric: tabular-nums; }
+.follows { margin-top: 22px; display: flex; flex-direction: column; gap: 8px; }
+.warn { color: var(--warn); }
+.hear { display: grid; grid-template-columns: 1fr 10px; gap: 12px; align-items: center; max-width: 320px; }
+.hear i { height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--text) calc(var(--level, 0) * 100%), #3d4047 calc(var(--level, 0) * 100%)); }
+.hear b { width: 10px; height: 10px; border-radius: 50%; background: #3d4047; }
+.hear b.on { animation: beat .4s ease-out; }
+@keyframes beat { from { background: var(--text); } }
 input[type=range] { appearance: none; width: 100%; height: 20px; background: none; cursor: pointer; }
 input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--text) var(--at), #3d4047 var(--at)); }
 input[type=range]::-webkit-slider-thumb { appearance: none; width: 16px; height: 16px; margin-top: -6px; border-radius: 50%; background: var(--text); }
@@ -127,7 +135,7 @@ input[type=range]::-webkit-slider-thumb { appearance: none; width: 16px; height:
 .detail { display: grid; grid-template-columns: minmax(240px, 340px) 1fr; gap: 28px; height: 100%; }
 .detail canvas { width: 100%; height: 236px; background: #121316; border-radius: 12px; }
 .fields { max-width: 460px; display: flex; flex-direction: column; gap: 14px; }
-.fields label { display: grid; grid-template-columns: 130px 1fr; align-items: center; gap: 12px; color: var(--dim); }
+.fields label { display: grid; grid-template-columns: 170px 1fr; align-items: center; gap: 12px; color: var(--dim); }
 .app { display: flex; gap: 12px; padding: 10px 0; align-items: flex-start; max-width: 620px; }
 .app + .app { border-top: 1px solid var(--line); }
 

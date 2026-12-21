@@ -31,8 +31,8 @@ def _ask_network(wait=2.0):
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
         s.sendto(question, ("224.0.0.251", 5353))
-        end = time.monotonic() + wait
-        while (left := end - time.monotonic()) > 0 and select.select([s], [], [], left)[0]:
+        end = time.perf_counter() + wait
+        while (left := end - time.perf_counter()) > 0 and select.select([s], [], [], left)[0]:
             data, (address, _) = s.recvfrom(9000)
             if b"_hue" in data and address not in found:
                 found.append(address)
@@ -69,8 +69,8 @@ def discover():
 def press_button(bridge, stop, wait=45):
     """Wait until the round button is pressed; returns the new connection, or None if it never was."""
     body = json.dumps({"devicetype": "light_studio#windows", "generateclientkey": True}).encode()
-    end = time.monotonic() + wait
-    while time.monotonic() < end and not stop.is_set():
+    end = time.perf_counter() + wait
+    while time.perf_counter() < end and not stop.is_set():
         try:
             with urllib.request.urlopen(urllib.request.Request(f"http://{bridge['address']}/api", body), timeout=4) as r:
                 answer = json.loads(r.read())[0]
@@ -179,9 +179,9 @@ class Hue(Source):
     def _find_again(self):
         """The bridge may have a new address: look for the same bridge number."""
         wanted = (self.conf.get("id") or "").lower()
-        if not wanted or time.monotonic() - self.searched < 60:
+        if not wanted or time.perf_counter() - self.searched < 60:
             return False
-        self.searched = time.monotonic()
+        self.searched = time.perf_counter()
         for bridge in discover():
             if bridge["id"] == wanted and bridge["address"] != self.conf["bridge"]:
                 self.conf = {**self.conf, "bridge": bridge["address"]}

@@ -1,4 +1,5 @@
-"""The window: a small server that only answers this PC, and an Edge window without browser buttons."""
+"""The window: a small server that only answers this PC, an Edge window without browser buttons, and when to quit."""
+import http.client
 import json
 import os
 import secrets
@@ -11,11 +12,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+import desktop
 import paths
 
 UI = paths.HERE / "ui"
 TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml"}
 FPS = 30
+HELLO = b"Light Studio"
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -40,12 +43,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         url = urlparse(self.path)
-        if url.path == "/events":
-            if self._mine(parse_qs(url.query).get("key", [""])[0]):
-                return self._events()
-            return self._reply(403)
-        if url.path == "/ping":
-            return self._reply(200 if self._mine(parse_qs(url.query).get("key", [""])[0]) else 403)
+        if url.path in ("/events", "/ping"):
+            asked = parse_qs(url.query)
+            if not self._mine(asked.get("key", [""])[0]):
+                return self._reply(403)
+            return self._events(asked.get("page", [""])[0]) if url.path == "/events" else self._reply(200, HELLO)
         file = UI / ("index.html" if url.path == "/" else Path(url.path).name)
         if self.headers.get("Host") != self.server.window.host or not file.is_file():
             return self._reply(404)
@@ -62,7 +64,7 @@ class Handler(BaseHTTPRequestHandler):
             answer = {"error": f"{type(error).__name__}: {error}"}
         return self._reply(200, json.dumps(answer or {}).encode(), "application/json")
 
-    def _events(self):
+    def _events(self, page):
         """Everything the page shows: the state when it changes, and the colors 30 times a second."""
         window, app = self.server.window, self.server.window.app
         self.send_response(200)
@@ -70,25 +72,34 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.close_connection = True
-        window.viewers += 1
-        last, checked, version = None, 0.0, None
+        me, last, checked, version = object(), None, 0.0, None
+        window.viewers.add(me)
         try:
+            self.wfile.write(b"retry: 500\n\n")  # ms until the page comes back after a hiccup
             while not window.closing.is_set():
-                began = time.monotonic()
-                if began - checked > 0.15 or version != app.hub.version:
-                    checked, version = began, app.hub.version
-                    state = json.dumps(app.state())
-                    if state != last:
-                        last = state
-                        self.wfile.write(f"event: state\ndata: {state}\n\n".encode())
-                self.wfile.write(f"data: {app.frame()}\n\n".encode())
+                began, text, pause = time.perf_counter(), "", 1 / FPS
+                try:
+                    if began - checked > 0.15 or version != app.hub.version:
+                        checked, version = began, app.hub.version
+                        state = json.dumps(app.state())
+                        if state != last:
+                            last, text = state, f"event: state\ndata: {state}\n\n"
+                    if page in window.hidden:
+                        pause = 0.25
+                    else:
+                        text += f"data: {app.frame()}\n\n"
+                except Exception:  # noqa: BLE001 - one picture that fails must not close the window
+                    pause = 0.25
+                self.wfile.write((text or ":\n\n").encode())  # always something, to notice that the page is gone
                 self.wfile.flush()
-                time.sleep(max(0.002, 1 / FPS - (time.monotonic() - began)))
+                time.sleep(max(0.002, pause - (time.perf_counter() - began)))
+            self.wfile.write(b"event: bye\ndata:\n\n")
         except OSError:
             pass  # the page went away
         finally:
-            window.viewers -= 1
-            window.left_at = time.monotonic()
+            window.viewers.discard(me)
+            window.hidden.discard(page)
+            window.left_at = time.perf_counter()
 
 
 class Server(ThreadingHTTPServer):
@@ -99,6 +110,9 @@ class Server(ThreadingHTTPServer):
 
 
 class Window:
+    """The page, the window that shows it, and the icon next to the clock."""
+    TITLE = "Light Studio 7"  # the same as in ui/index.html
+
     def __init__(self, app, folder):
         self.app, self.folder = app, folder
         self.key = secrets.token_urlsafe(24)
@@ -106,12 +120,15 @@ class Window:
         self.server.window = self
         self.host = f"127.0.0.1:{self.server.server_port}"
         self.address = f"http://{self.host}/?key={self.key}"
-        self.viewers, self.left_at = 0, None
-        self.closing, self.browser = threading.Event(), None
+        self.viewers, self.hidden = set(), set()  # connected pages; and those nobody can see now
+        self.left_at, self.opened_at = None, -10.0
+        self.closing, self.closed = threading.Event(), threading.Event()
+        self.browsers, self.tray = [], None
         app.window = self
 
+    # ---- opening ----
     @staticmethod
-    def already_open(folder):
+    def already_open(folder, show=True):
         """A second start only brings back the window of the first."""
         open_now = paths.read_json(folder / "open.json")
         if not open_now:
@@ -120,10 +137,13 @@ class Window:
             address = str(open_now["address"])
             if not address.startswith("http://127.0.0.1:"):
                 return False
-            urllib.request.urlopen(address.replace("/?", "/ping?"), timeout=2).close()
-        except (OSError, KeyError, ValueError):
+            with urllib.request.urlopen(address.replace("/?", "/ping?"), timeout=2) as reply:
+                if reply.read(100) != HELLO:  # another program has that number now
+                    return False
+        except (OSError, KeyError, ValueError, http.client.HTTPException):
             return False
-        Window._show(address, folder)
+        if show and not desktop.bring_forward(Window.TITLE):
+            Window._show(address, folder)
         return True
 
     @staticmethod
@@ -133,25 +153,83 @@ class Window:
             if edge.is_file():
                 return subprocess.Popen([str(edge), f"--app={address}", f"--user-data-dir={folder / 'window'}",
                                          "--window-size=1280,900", "--no-first-run", "--no-default-browser-check",
-                                         "--disable-background-timer-throttling", "--disable-sync"])
+                                         "--disable-background-mode", "--disable-sync"])
         webbrowser.open(address)
         return None
 
-    def run(self, show=True, patience=5.0):
-        """Until the window is closed. A reload may take a moment, so wait a little before giving up."""
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+    def open(self):
+        """Bring the window back, or open a new one."""
+        if self.viewers and desktop.bring_forward(self.TITLE):
+            return
+        if time.perf_counter() - self.opened_at > 4:  # a double click must not open two
+            self.opened_at = time.perf_counter()
+            self.browsers.append(self._show(self.address, self.folder))
+
+    # ---- the icon next to the clock ----
+    def menu(self):
+        hub, lit = self.app.hub, self.app.hub.lit or self.app.starting
+        environments = [(name, lambda name=name: self.app.do("open", {"name": name}), name == hub.store.current)
+                        for name in list(hub.store.environments)]
+        return [("Open Light Studio", self.open, False), None,
+                ("Stop lights" if lit else "Start lights", self.switch, False), None,
+                *([*environments, None] if len(environments) > 1 else []),
+                ("Quit", self.closing.set, False)]
+
+    def switch(self):
+        """Lights on or off, from the icon."""
+        answer = self.app.do("stop" if self.app.hub.lit or self.app.starting else "start", {})
+        if answer and self.tray:
+            self.tray.say("The lights stay off", answer["error"])
+
+    def about(self):
+        hub = self.app.hub
+        return f"{self.TITLE}: lights {'on' if hub.lit else 'off'} ({hub.store.current})"
+
+    def leave(self):
+        """Windows is shutting down: give the lights back first."""
+        self.closing.set()
+        self.closed.wait(4)
+
+    # ---- running ----
+    def _stays(self):
+        """The window is closed. Carry on without it?"""
+        app = self.app
+        if not (app.hub.store.stay and (app.hub.lit or app.starting) and self.tray and self.tray.there):
+            return False
+        if not app.hub.store.told:
+            app.hub.store.told = True
+            app.changed()
+            self.tray.say("Your lights stay on", "Light Studio is still here, next to the clock (perhaps behind the ^ "
+                                                 "arrow). Click its icon to open it, or right-click to stop the lights "
+                                                 "or quit.")
+        return True
+
+    def run(self, show=True, background=False, patience=5.0, tray=desktop.Tray):
+        """Until you quit, or close the window while the lights are off. A reload may take a moment, so wait
+        a little before deciding that the window is closed."""
+        threading.Thread(target=self.server.serve_forever, args=(0.1,), daemon=True).start()
         if show:
             paths.write_json(self.folder / "open.json", {"address": self.address})
-            self.browser = self._show(self.address, self.folder)
+            self.tray = tray(self.menu, self.about, self.leave)
+            if not background:
+                self.left_at = time.perf_counter() + 60  # the browser may need a while, but not forever
+                self.open()
         else:
             print(self.address, flush=True)
         while not self.closing.wait(0.25):
-            if show and self.viewers == 0 and self.left_at and time.monotonic() - self.left_at > patience:
-                break
+            if not show:
+                continue
+            self.tray.refresh()
+            if not self.viewers and self.left_at and time.perf_counter() - self.left_at > patience:
+                self.left_at = None
+                if not self._stays():
+                    break
         self.closing.set()
-        time.sleep(0.2)
+        time.sleep(0.3)  # the page closes itself
         self.server.shutdown()
         if show:
+            self.tray.close()
             (self.folder / "open.json").unlink(missing_ok=True)
-            if self.browser and self.browser.poll() is None:
-                self.browser.terminate()
+            for browser in self.browsers:
+                if browser and browser.poll() is None:
+                    browser.terminate()

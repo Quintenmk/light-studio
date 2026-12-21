@@ -6,6 +6,7 @@ import threading
 import time
 
 import blocking
+import desktop
 import effects as E
 import hue
 import models
@@ -21,6 +22,8 @@ class App:
         self.running_apps, self.starting = [], False
         self.link, self.link_stop = None, None  # connecting a Hue bridge: {"step", "text", "bridges"}
         self.dirty_at, self.stopped = None, threading.Event()
+        self.trouble = ""  # why your changes can't be saved, if so
+        self.along = not demo and desktop.starts_along()
         self.example = self._example()
         self.lock = threading.Lock()
         threading.Thread(target=self._housekeeping, daemon=True).start()
@@ -36,27 +39,36 @@ class App:
         """Save a moment after the last change, and keep an eye on other lighting apps."""
         looked = 0.0
         while not self.stopped.wait(0.2):
-            if self.dirty_at and time.monotonic() - self.dirty_at > 0.6:
-                self.dirty_at = None
-                self.hub.save()
-            if self.hub.store.introduced and not self.searching():  # until then, everything found simply belongs
-                self.hub.settle()
-            if not self.demo and time.monotonic() - looked > 15:
+            try:
+                if self.dirty_at and time.perf_counter() - self.dirty_at > 0.6:
+                    self.dirty_at = None
+                    self.hub.save()
+                    self.trouble = ""
+                if self.hub.store.introduced and not self.searching():  # until then, everything found simply belongs
+                    self.hub.settle()
+            except OSError as error:  # a full or locked disk: say so, and keep trying
+                self.trouble = f"Your changes can't be saved right now ({error.strerror or error})"
+                self.dirty_at = time.perf_counter() + 2
+            if not self.demo and time.perf_counter() - looked > 15:
                 try:
                     self.running_apps = blocking.running()
                 except OSError:
                     pass
-                looked = time.monotonic()
+                looked = time.perf_counter()
 
     def close(self):
         self.stopped.set()
         if self.link_stop:
             self.link_stop.set()
-        self.hub.save()
-        self.hub.close()
+        try:
+            self.hub.save()
+        except OSError:
+            pass  # the lights still have to be given back
+        finally:
+            self.hub.close()
 
     def changed(self):
-        self.dirty_at = time.monotonic()
+        self.dirty_at = time.perf_counter()
 
     # ---- showing ----
     def searching(self):
@@ -69,15 +81,17 @@ class App:
         return self.hub.scene if self.hub.scene.leds or self.searching() else self.example
 
     def frame(self):
-        """The version of the state these colors belong to, and one color per light."""
+        """The version of the state these colors belong to, one color per light, and for Music what it hears."""
         hub, scene = self.hub, self.scene()
         s, out = hub.settings, []
-        for led, color in zip(scene.leds, E.render(scene, s, hub.clock.at(time.monotonic()), scene.leds)):
+        for led, color in zip(scene.leds, E.render(scene, s, hub.clock.at(time.perf_counter()), scene.leds, hub.live)):
             unit = led.place.unit
             rgb = tuple(round(255 * v * s.hue_brightness) for v in color) if unit.id.startswith("hue|") else \
                 E.to_led(color, s, unit.gamma)
             out.append("%02x%02x%02x" % tuple(max(0, min(255, v)) for v in rgb))
-        return f"{hub.version} {'example' if scene is self.example else 'desk'} {''.join(out)}"
+        ears = s.mode == "music" and getattr(hub.live, "sound", None) and hub.live.sound.ears
+        heard = f" {round(255 * min(1.0, ears.bass)):02x}{ears.count % 256:02x}" if ears else ""
+        return f"{hub.version} {'example' if scene is self.example else 'desk'} {''.join(out)}{heard}"
 
     @staticmethod
     def names(units):
@@ -116,7 +130,8 @@ class App:
                 "searching": self.searching(), "lit": hub.lit, "starting": self.starting,
                 "devices": devices, "strips": strips,
                 "missing": [] if self.searching() else [{"id": i, "name": n} for i, n in hub.missing()],
-                "messages": [s.message for s in hub.sources if s.message],
+                "messages": [m for m in (self.trouble, *(s.message for s in hub.sources)) if m],
+                "live": hub.live.message(hub.settings.mode), "stay": hub.store.stay, "along": self.along,
                 "order": [p for p in scene.places] if real else [],
                 "example": [] if real else [self._device(p.unit, p.unit.name, {"x": p.x, "y": p.y, "turn": 0, "on": True})
                                             for p in scene.places.values()],
@@ -145,7 +160,7 @@ class App:
             return {"error": f"unknown action {action}"}
         with self.lock:
             answer = method(**args)
-        if action not in ("probe", "identify"):
+        if action not in ("probe", "identify", "watch"):
             self.changed()
         return answer
 
@@ -167,12 +182,15 @@ class App:
                 if apps:
                     blocking.close([a for a in blocking.running() if a in apps])
             finally:
-                self.starting = False
-                self.hub.start()
+                with self.lock:
+                    if self.starting:  # not if Stop was pressed meanwhile
+                        self.hub.start()
+                    self.starting = False
         threading.Thread(target=work, daemon=True).start()
         return None
 
     def do_stop(self):
+        self.starting = False
         self.hub.stop()
 
     def do_set(self, name, value):
@@ -190,6 +208,13 @@ class App:
         x, y = float(x), float(y)
         if math.isfinite(x) and math.isfinite(y):
             self.hub.change(id, x=round(min(80, max(-60, x)), 3), y=round(min(50, max(-40, y)), 3))
+
+    def do_place(self, places):
+        """Put several devices back where they were."""
+        for id, x, y, turn in places:
+            if id in self.hub.store.environment["devices"]:
+                self.do_move(id, x, y)
+                self.hub.change(id, turn=int(turn) % 4)
 
     def do_turn(self, id):
         self._known(id)
@@ -223,7 +248,7 @@ class App:
         self._known(id)
         if not self.hub.claim():
             return {"error": IN_USE}
-        self.hub.probe = (id, int(light), time.monotonic() + 4)
+        self.hub.probe = (id, int(light), time.perf_counter() + 4)
         self.hub.wake()
         return None
 
@@ -236,7 +261,7 @@ class App:
         self.hub.change(id, count=int(count), on=True, new=False)
         getattr(source, "refresh_sizes", source.look_now)()
         if self.hub.claim():
-            self.hub.identify[id] = time.monotonic() + 6
+            self.hub.identify[id] = time.perf_counter() + 6
         return None
 
     def do_forget(self, id):
@@ -294,6 +319,19 @@ class App:
 
     def do_introduced(self):
         self.hub.store.introduced = True
+
+    # Light Studio itself
+    def do_stay(self, on):
+        self.hub.store.stay = bool(on)
+
+    def do_along(self, on):
+        if not self.demo:
+            desktop.start_along(bool(on))
+            self.along = desktop.starts_along()
+
+    def do_watch(self, page, on):
+        """A page that is minimized or covered needs no colors."""
+        (self.window.hidden.discard if on else self.window.hidden.add)(str(page))
 
     # other apps
     def do_app(self, name, close):

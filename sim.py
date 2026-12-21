@@ -72,17 +72,17 @@ class Sim(Source):
     def __init__(self, hub, setup="full desk", delay=0.0):
         super().__init__(hub)
         self.all = SETUPS[setup]()
-        self.delay, self.began = delay, time.monotonic()  # devices appear one by one, this far apart
+        self.delay, self.began = delay, time.perf_counter()  # devices appear one by one, this far apart
         self.gone, self.fail = set(), None
         self.shown, self.frames_seen, self.released = {}, 0, 0
 
     def searching(self):
-        return not self.ready or time.monotonic() - self.began < self.delay * (len(self.all) + 1)
+        return not self.ready or time.perf_counter() - self.began < self.delay * (len(self.all) + 1)
 
     def look(self):
         if self.fail:
             raise Lost(self.fail)
-        arrived = len(self.all) if not self.delay else int((time.monotonic() - self.began) / self.delay)
+        arrived = len(self.all) if not self.delay else int((time.perf_counter() - self.began) / self.delay)
         for unit in self.all:
             count = self.hub.strip_length(unit.id)
             if unit.resizable and count and count != unit.count:

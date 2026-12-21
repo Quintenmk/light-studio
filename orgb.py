@@ -234,16 +234,16 @@ class OpenRGB(Source):
                 self.server = start_server()
                 if not self.server:
                     raise Lost("OpenRGB is not installed next to Light Studio")
-            end = time.monotonic() + 15
+            end = time.perf_counter() + 15
             while not server_running():
-                if time.monotonic() > end or self.closing.is_set():
+                if time.perf_counter() > end or self.closing.is_set():
                     raise Lost("OpenRGB did not start")
                 time.sleep(0.3)
         try:
             self.client = Client(port=self.port)
         except OSError:
             raise Lost("OpenRGB does not answer") from None
-        self.known, self.started_at = None, time.monotonic()
+        self.known, self.started_at = None, time.perf_counter()
         self.direct, self.sent = set(), {}
 
     def look(self):
@@ -252,8 +252,8 @@ class OpenRGB(Source):
         if self.rescan:
             self.rescan = False
             self.client.rescan()
-            self.changed_at = time.monotonic()
-        now = time.monotonic()
+            self.changed_at = time.perf_counter()
+        now = time.perf_counter()
         if self.known is None or self.resized or self.client.news() or self.client.count() != len(self.known):
             before = None if self.known is None else device_ids(self.known)
             devices, self.resized = self.client.devices(), False
@@ -270,7 +270,7 @@ class OpenRGB(Source):
         return units
 
     def searching(self):
-        return not self.ready or (self.client is not None and time.monotonic() - self.changed_at < self.SETTLE)
+        return not self.ready or (self.client is not None and time.perf_counter() - self.changed_at < self.SETTLE)
 
     def _apply_sizes(self):
         """Tell OpenRGB how long the strips are that you entered earlier."""
@@ -317,7 +317,7 @@ class OpenRGB(Source):
             leds = whole.setdefault(index, [(0, 0, 0)] * total)
             for spot, color in zip(spots, self.hub.leds(unit, colors)):
                 leds[spot] = color
-        now = time.monotonic()
+        now = time.perf_counter()
         for index, leds in whole.items():
             last, at = self.sent.get(index, (None, 0.0))
             device = self.known[index]

@@ -3,7 +3,7 @@
 One light show across every light on your desk: keyboard, mouse, headset stand, LED strips and
 Philips Hue, moving together. For Windows.
 
-![A desk in Light Studio: a headset stand, keyboard, mouse and two light bars lit by the Pulse effect](docs/desk.jpg)
+![A desk in Light Studio: a headset stand, keyboard, mouse and two light bars, with a ring of light spreading on the beat of the music](docs/desk.jpg)
 
 You place your devices on a picture of your desk, and the effects travel across them the way they
 really stand:
@@ -11,9 +11,12 @@ really stand:
 - **Shot** charges up at one end of the desk and fires into the other.
 - **Surge** sends a wave from side to side.
 - **Pulse** grows a ring from the middle that lights everything it reaches.
+- **Music** sends out a ring on every beat of what your PC plays.
+- **Screen** spreads the colors on your main screen over the whole desk.
 
 Save several environments, change everything while the lights run, and unplug a device mid-show
-without stopping the rest.
+without stopping the rest. Close the window and the lights stay on: Light Studio waits next to the clock
+(perhaps behind the ^ arrow), where you can stop the lights, switch environments or quit.
 
 > This is a personal project in an early stage. It is tested mostly with simulated devices, so real
 > hardware may still surprise you.
@@ -41,6 +44,14 @@ The first time, it finds your lights and walks you through setting up your desk.
 until you press Start or Blink. Other lighting apps can fight over the same lights; it shows which ones
 are running and closes only those you choose.
 
+Good to know:
+
+- Click a device and use the arrow keys to move it in small steps (with Shift: bigger ones). Ctrl+Z undoes a move.
+- Under Settings, General you choose whether the lights stay on when the window closes, and whether they turn on
+  when Windows starts.
+- Music finds beats in the bass. Missing some, or too many? That is what the Sensitivity slider is for.
+- Screen follows the main screen, upright only. Copy-protected video can show up as black, so the lights stay dark.
+
 No lights at hand? Try a simulated desk:
 
 ```
@@ -62,9 +73,12 @@ SignalRGB's public device plugins.
 
 ## Privacy
 
-Everything runs on your own PC. The window is a local page that only this program can use. Your Hue keys
-and settings stay in the `data` folder, which is never part of the repository. Light Studio goes online for
-one thing: if no Hue bridge answers on your network, it asks Philips' own finder (discovery.meethue.com).
+Everything runs on your own PC. The window is a local page that only this program can use. Your Hue keys and
+settings stay in the `data` folder, which is never part of the repository. Light Studio goes online for one
+thing: if no Hue bridge answers on your network, it asks Philips' own finder (discovery.meethue.com).
+
+Music and Screen only listen and look while you use them. They keep a few numbers and a picture of at most
+40 by 40 colors in memory, never use the microphone, and save or send nothing.
 
 ## For developers
 
@@ -74,14 +88,16 @@ one thing: if no Hue bridge answers on your network, it asks Philips' own finder
 | `ui/` | The page: screens (`app.js`), device drawings (`draw.js`), looks (`style.css`) |
 | `models.py`, `shapes.py` | What devices look like, and where they stand |
 | `hub.py` | Saved environments, and which device shows what |
-| `effects.py` | Shot, Surge and Pulse, for lights in any arrangement |
+| `effects.py` | The five effects, for lights in any arrangement |
+| `live.py`, `sound.py`, `screen.py`, `com.py` | Following the sound and the screen of this PC |
+| `desktop.py` | The icon next to the clock, and starting along with Windows |
 | `source.py`, `orgb.py`, `hue.py` + `hue_stream.py`, `apex.py` | Finding, lighting, losing and finding again |
 | `blocking.py` | Other lighting apps, and closing the ones you choose |
 | `sim.py`, `check.py` | Simulated devices and tests |
 
-`python check.py` tests every scenario without touching a light.
+`python check.py` tests every scenario without touching a light; `python check.py music hue` runs only those.
 
-Earlier versions are on the branches `v1-shot` to `v5-any-setup`.
+Earlier versions are on the branches `v1-shot` to `v6-menus`.
 
 ---
 

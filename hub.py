@@ -8,6 +8,7 @@ import effects
 import models
 import paths
 from effects import Place, Scene, Settings
+from live import Live
 from shapes import box, make_room, usual_spot
 
 FILE = paths.DATA / "studio.json"
@@ -23,7 +24,7 @@ class Clock:
         return wall - self.began
 
     def restart(self):
-        self.began = time.monotonic()
+        self.began = time.perf_counter()
 
 
 def new_environment():
@@ -31,10 +32,10 @@ def new_environment():
 
 
 def from_before():
-    """Take over what an earlier version saved: version 5's environments, or version 4's settings."""
+    """Take over what an earlier version saved: the environments of version 5 and 6, or version 4's settings."""
     old = paths.earlier("studio.json")
     if old and isinstance(old.get("environments"), dict):
-        return {k: old.get(k) for k in ("environments", "current", "close_apps")}
+        return {k: old[k] for k in ("environments", "current", "close_apps", "looks", "introduced") if k in old}
     old = paths.earlier("settings.json")
     if old:
         return {"environments": {"My desk": {**new_environment(), "settings": Settings(old).dump()}},
@@ -54,9 +55,11 @@ class Store:
         if data is None:
             data = old() or {}
             for env in (data.get("environments") or {}).values():
-                if isinstance(env, dict):  # devices are drawn at their real size now, so they need more room
-                    env["tidy"] = True
+                if isinstance(env, dict) and "introduced" not in data:
+                    env["tidy"] = True  # since version 6 devices have their real size, so they need more room
         self.introduced = bool(data.get("introduced"))
+        self.stay = data.get("stay") is not False  # keep the lights on when the window closes
+        self.told = bool(data.get("told"))         # and that has been explained once
         looks = data.get("looks")
         self.looks = looks if isinstance(looks, dict) else {}  # types and light places you set, per device
         self.environments = {}
@@ -78,15 +81,16 @@ class Store:
     def save(self):
         paths.write_json(self.file, {"current": self.current, "environments": self.environments,
                                      "close_apps": self.close_apps, "looks": self.looks,
-                                     "introduced": self.introduced})
+                                     "introduced": self.introduced, "stay": self.stay, "told": self.told})
 
 
 class Hub:
-    def __init__(self, store=None, sources=(), exclusive=True):
+    def __init__(self, store=None, sources=(), exclusive=True, live=None):
         self.lock = threading.RLock()
         self.store = store or Store()
         self.settings = Settings(self.store.environment["settings"])
         self.clock, self.scene, self.version = Clock(), Scene([]), 0
+        self.live = live or Live(self.clock)
         self.lit, self.identify, self.probe = False, {}, None
         self.exclusive, self._claim = exclusive, None
         self.sources = [make(self) for make in sources]
@@ -94,14 +98,14 @@ class Hub:
     # ---- what the sources ask ----
     def wants(self, uid):
         """Should this device be lit right now?"""
-        now, probe = time.monotonic(), self.probe
+        now, probe = time.perf_counter(), self.probe
         if self.identify.get(uid, 0) > now or (probe and probe[0] == uid and probe[2] > now):
             return True
         return self.lit and uid in self.scene.places
 
     def colors(self, units, ahead=0.0):
         """What these devices show at this moment. Also right while devices are moved or switched off."""
-        now, scene, s = time.monotonic(), self.scene, self.settings
+        now, scene, s = time.perf_counter(), self.scene, self.settings
         out, leds, parts = [], [], []
         for unit in units:
             place, probe = scene.places.get(unit.id), self.probe
@@ -117,7 +121,7 @@ class Hub:
             else:
                 out.append((unit, [(0.0, 0.0, 0.0)] * unit.count))
         if leds:
-            lit = effects.render(scene, s, self.clock.at(now + ahead), leds)
+            lit = effects.render(scene, s, self.clock.at(now + ahead), leds, self.live)
             for at, first in parts:
                 unit = out[at][0]
                 out[at] = unit, lit[first:first + unit.count]
@@ -316,7 +320,7 @@ class Hub:
     def blink(self, uid, seconds=3.0):
         if not self.claim():
             return False
-        self.identify[uid] = time.monotonic() + seconds
+        self.identify[uid] = time.perf_counter() + seconds
         self.wake()
         return True
 
@@ -332,3 +336,4 @@ class Hub:
             source.wake()
         for source in self.sources:
             source.close()
+        self.live.close()

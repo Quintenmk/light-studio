@@ -1,27 +1,38 @@
-"""Test every scenario without touching a real light:  python check.py
+"""Test every scenario without touching a real light:  python check.py          everything
+                                                    python check.py hue music   only these
 
 Uses simulated devices, and pretend OpenRGB and Hue connections that speak the real protocols.
 """
 import json
+import math
 import os
 import socket
 import struct
+import sys
 import tempfile
 import threading
 import time
 import urllib.error
 import urllib.request
+import winreg
+from array import array
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
+import blocking
+import desktop
 import effects as E
 import hue
 import models
 import orgb
+import paths
 import sim
 from app import App
 from hub import Hub, Store
+from live import Live
+from screen import Screen
 from shapes import Unit, box
+from sound import Ears
 from web import Window
 
 FOLDER = Path(tempfile.mkdtemp(prefix="light-studio-check-"))
@@ -32,16 +43,40 @@ def store(name="studio", old=dict):
 
 
 def until(test, seconds=6.0):
-    end = time.monotonic() + seconds
-    while time.monotonic() < end:
+    end = time.perf_counter() + seconds
+    while time.perf_counter() < end:
         if test():
             return True
         time.sleep(0.02)
     return bool(test())
 
 
+class FakeLive:
+    """Two beats a second, and a screen that is red on the left and blue on the right."""
+    def __init__(self):
+        self.shows = Screen(open_screen=None)
+        self.show(lambda x, y: (255, 0, 0) if x < 0.5 else (0, 0, 255))
+
+    def show(self, color, columns=30, rows=16, passed=9.0):
+        self.shows.blend(columns, rows, b"".join(
+            bytes((*reversed(color((x + .5) / columns, (y + .5) / rows)), 0)) for y in range(rows) for x in range(columns)), passed)
+
+    def heard(self, t, _sense):
+        last = int(t * 2)
+        return [(t - k / 2, 1.0 if k % 2 else 0.4, k, k / 2) for k in range(last, max(-1, last - 8), -1)], 0.5, 0.5
+
+    def picture(self, _calm):
+        return self.shows.picture
+
+    def message(self, _mode):
+        return ""
+
+    def close(self):
+        pass
+
+
 def open_hub(*sources, saved=None):
-    h = Hub(saved or store(), sources, exclusive=False)
+    h = Hub(saved or store(), sources, exclusive=False, live=FakeLive())
     h.open()
     assert until(lambda: all(s.ready for s in h.sources)), "never ready"
     return h
@@ -62,7 +97,7 @@ def check_effects(setups=None):
                     s = E.Settings({"mode": mode, "curve": curve, "surge_curve": curve})
                     peak = {}
                     for i in range(240):
-                        out = E.render(scene, s, i / 30, scene.leds)
+                        out = E.render(scene, s, i / 30, scene.leds, h.live)
                         for led, color in zip(scene.leds, out):
                             assert all(0 <= v <= 1 for v in color), (name, mode, color)
                             peak[led.place.id] = max(peak.get(led.place.id, 0), max(color))
@@ -96,7 +131,108 @@ def check_route():
     h.close()
 
 
+def check_music():
+    """Finds the beats of a drum at any volume, and none in silence, a steady tone or a slowly swelling one."""
+    rate, kicks = 12000, [0.5 * k for k in range(1, 12)]
+
+    def listen(sound, level=1.0):
+        ears, found = Ears(rate, 1), {}
+        for i in range(0, len(sound), 120):
+            ears.hear(array("f", (v * level for v in sound[i:i + 120])), (i + 120) / rate)
+            found.update({number: at for at, _, number in ears.beats})
+        return list(found.values()), ears
+    drum = array("f", bytes(4 * 6 * rate))
+    for i in range(len(drum)):
+        since = i / rate - max((k for k in kicks if k <= i / rate), default=9)
+        if since >= 0:
+            drum[i] = 0.8 * math.sin(math.tau * (48 * since + 3.2 * (1 - math.exp(-since * 35)))) * math.exp(-since * 11)
+    for level in (1.0, 0.01):
+        beats, ears = listen(drum, level)
+        assert len(beats) == len(kicks) and all(-0.02 < b - k < 0.06 for b, k in zip(beats, kicks)), (level, beats)
+        assert ears.hears()
+    tone = [0.5 * math.sin(math.tau * 55 * i / rate) for i in range(4 * rate)]
+    swell = [v * (0.6 + 0.4 * math.sin(math.tau * 0.3 * i / rate)) for i, v in enumerate(tone)]
+    for name, sound, most in ("silence", [0.0] * rate, 0), ("tone", tone, 1), ("swell", swell, 1):
+        beats, ears = listen(sound)
+        assert len(beats) <= most, (name, beats)
+        assert ears.hears() == (name != "silence")
+    # a light shows one ring's color at a time, and the ring reaches the keyboard before the mouse
+    h = open_hub(sim.Sim)
+    s = E.Settings({"mode": "music", "palette": "custom", "custom_colors": ["#ff0000", "#0000ff"], "color_mode": "alternate"})
+    for i in range(200):
+        for color in E.render(h.scene, s, 3 + i / 40, h.scene.leds, h.live):
+            assert min(color[0], color[2]) < 0.3, (i, color)
+    place = {p.unit.name: p for p in h.scene.places.values()}
+    mouse, key = place["Mouse"].leds[0], min(place["Keyboard"].leds, key=lambda li: math.hypot(li.x - h.scene.cx, li.y - h.scene.cy))
+    at = lambda led, t: max(E.render(h.scene, s, t, [led], h.live)[0])  # noqa: E731
+    assert at(key, 3.52) > 2 * at(key, 3.49) and at(mouse, 3.52) < 0.5 < at(mouse, 3.75), (at(key, 3.49), at(key, 3.52), at(mouse, 3.75))
+    h.close()
+
+
+def check_screen():
+    """Every light takes the color of its own side of the screen, fades to a new one, and goes dark with it."""
+    h, s = open_hub(sim.Sim), E.Settings({"mode": "screen"})
+    place = {p.unit.name: p for p in h.scene.places.values()}
+    show = lambda name: E.render(h.scene, s, 0, place[name].leds, h.live)  # noqa: E731
+    for name in ("Headphone stand", "Room light 1"):
+        assert all(c[0] > 0.9 and c[2] < 0.1 for c in show(name)), (name, show(name))
+    for name in ("Mouse", "Room light 2"):
+        assert all(c[2] > 0.9 and c[0] < 0.1 for c in show(name)), (name, show(name))
+    h.live.shows.calm = 0.2
+    h.live.show(lambda x, y: (0, 0, 0), passed=0.1)
+    assert 0.3 < max(show("Mouse")[0]) < 0.95, "should fade, not jump"
+    h.live.show(lambda x, y: (0, 0, 0))
+    assert max(max(c) for name in place for c in show(name)) == 0, "dark scenes stay dark"
+    h.live.shows.picture = None
+    assert max(max(c) for c in show("Keyboard")) == 0
+    h.close()
+
+
+def check_live():
+    """The readers only work while an effect asks, tell what is wrong, and start again by themselves."""
+    class Gpu:
+        width, height, opened, closed, broken = 4, 3, 0, 0, False
+
+        def __init__(self):
+            Gpu.opened += 1
+
+        def grab(self):
+            if Gpu.broken:
+                raise OSError("locked")
+            return bytes([0, 0, 200, 0] * 12)
+
+        def close(self):
+            Gpu.closed += 1
+
+    screen = Screen(Gpu)
+    screen.IDLE = 0.3
+    live = Live(type("Clock", (), {"began": 0.0}), sound=screen, screen=screen)
+    assert not Gpu.opened
+    assert until(lambda: live.picture(0.0)) and not live.message("screen")
+    assert until(lambda: Gpu.closed == 1), "kept reading while nobody asked"
+    Gpu.broken = True
+    assert until(lambda: live.picture(0.0) and "can't be read" in live.message("screen"))
+    Gpu.broken = False
+    assert until(lambda: live.picture(0.0) and not live.message("screen")), "did not recover"
+    live.close()
+    assert until(lambda: Gpu.opened == Gpu.closed)
+
+
 # ---- devices coming and going ---------------------------------------------------------
+def check_even():
+    """Updates go out at an even pace, not in the 16 ms steps of Windows' usual clock."""
+    h = open_hub(sim.Sim)
+    source, times = h.sources[0], []
+    source.LOOK, show = 60, source.show
+    source.show = lambda frames: (times.append(time.perf_counter()), show(frames))
+    h.start()
+    time.sleep(2)
+    h.close()
+    gaps = sorted(b - a for a, b in zip(times[5:], times[6:]))
+    assert abs(gaps[len(gaps) // 2] - 1 / source.RATE) < 0.002, gaps[len(gaps) // 2]
+    assert gaps[int(len(gaps) * 0.8)] < 1 / source.RATE + 0.006, gaps[-20:]
+
+
 def check_hotplug():
     """Unplug one mid-show, break everything, and get it back; a second source never notices."""
     h = open_hub(sim.Sim, lambda x: sim.Sim(x, "led strips"))
@@ -251,6 +387,7 @@ def check_window():
     assert ask("/../app.py")[0] == 404 and ask("/hub.py")[0] == 404
     assert ask("/do", b"{}", key="wrong")[0] == 403 and ask("/events?key=wrong")[0] == 403
     assert ask("/ping?key=" + window.key, host="evil.example")[0] == 403
+    assert ask("/ping?key=" + window.key) == (200, b"Light Studio")
     state, mouse = app.state(), next(u.id for u in h.units() if u.name == "Mouse")
     version, which, colors = app.frame().split(" ")
     assert which == "desk" and int(version) == state["version"] and len(colors) == 6 * len(h.scene.leds)
@@ -262,6 +399,13 @@ def check_window():
     assert do("probe", id=mouse, light=3) == {}
     assert until(lambda: [i for i, c in enumerate(h.sources[0].shown[mouse]) if c == (255, 255, 255)] == [3])
     do("probe")
+    assert do("place", places=[[mouse, 21, 3, 0], ["nothing", 1, 1, 0]]) == {}
+    assert (h.scene.places[mouse].x, h.store.environment["devices"][mouse]["turn"]) == (21, 0)
+    do("stay", on=False)
+    assert app.state()["stay"] is False and h.store.stay is False
+    do("set", name="mode", value="music")
+    assert len(app.frame().split(" ")) == 3 + (h.live.__class__ is Live)
+    do("set", name="mode", value="shot")
     do("on", id=mouse, on=False)
     assert mouse not in h.scene.places
     for wrong in (dict(action="move", id="nothing", x=1, y=1), dict(action="nonsense"), dict(action="set", name="mode"),
@@ -270,12 +414,184 @@ def check_window():
     assert "error" in do("new", name=" ") and do("new", name="Evening") == {} and h.store.current == "Evening"
     assert "error" in do("rename", name="My desk") and do("open", name="My desk") == {}
     assert do("stop") == {} and until(lambda: not h.sources[0].shown)
+    # Stop also counts while other apps are still being closed
+    blocking.running, blocking.close = lambda: ["Hue Sync"], lambda apps: time.sleep(0.5)
+    app.demo, h.store.close_apps = None, ["Hue Sync"]
+    do("start")
+    assert app.starting and do("stop") == {}
+    time.sleep(0.8)
+    assert not h.lit and not app.starting
+    do("start")
+    assert until(lambda: h.sources[0].shown) and not app.starting
     window.closing.set()
     window.server.shutdown()
     app.close()
 
 
+def check_closing():
+    """Closing the window keeps the lights on if you want that, and otherwise ends the program."""
+    class Icon:
+        there = True
+
+        def __init__(self, menu, about, leave):
+            self.menu, self.about, self.said, self.gone = menu, about, [], False
+
+        def refresh(self):
+            pass
+
+        def say(self, *text):
+            self.said.append(text)
+
+        def close(self):
+            self.gone = True
+
+    def run(lit, stay=True, there=True):
+        h = open_hub(sim.Sim)
+        h.store.stay = stay
+        window = Window(App(h, "full desk"), Path(tempfile.mkdtemp(dir=FOLDER)))
+        opened = []
+        window.open = lambda: opened.append(1)
+        icon = type("Icon", (Icon,), {"there": there})
+        thread = threading.Thread(target=window.run, kwargs={"patience": 0.5, "tray": icon}, daemon=True)
+        thread.start()
+        if lit:
+            window.app.do("start", {})
+            assert until(lambda: h.lit)
+        page = urllib.request.urlopen(f"http://{window.host}/events?page=a&{window.address.split('?')[1]}", timeout=5)
+        assert page.readline() == b"retry: 500\n" and until(lambda: window.viewers and opened)
+        page.close()  # the window is closed
+        return h, window, thread
+    for case in (dict(lit=False), dict(lit=True, stay=False), dict(lit=True, there=False)):
+        h, window, thread = run(**case)
+        thread.join(6)
+        assert not thread.is_alive() and window.tray.gone and not (window.folder / "open.json").exists(), case
+        window.app.close()
+        assert not h.sources[0].shown
+    h, window, thread = run(lit=True)
+    assert until(lambda: window.tray.said), "did not say that it stays"
+    time.sleep(1)
+    assert thread.is_alive() and h.sources[0].shown and h.store.told
+    assert Window.already_open(window.folder, show=False)
+    lines = {line[0]: line for line in window.tray.menu() if line}
+    assert "Stop lights" in lines and "lights on" in window.tray.about()
+    lines["Stop lights"][1]()
+    assert until(lambda: not h.sources[0].shown) and "Start lights" in [line[0] for line in window.tray.menu() if line]
+    window.app.do("new", {"name": "Evening"})
+    ticked = [line[0] for line in window.tray.menu() if line and line[2]]
+    assert ticked == ["Evening"], ticked
+    lines["Quit"][1]()
+    thread.join(6)
+    assert not thread.is_alive() and not Window.already_open(window.folder, show=False)
+    window.app.close()
+
+
+def check_stream():
+    """One picture that fails does not close the window; a covered window gets no colors."""
+    h = open_hub(sim.Sim)
+    window = Window(App(h, "full desk"), FOLDER)
+    threading.Thread(target=window.server.serve_forever, daemon=True).start()
+    page = urllib.request.urlopen(f"http://{window.host}/events?page=p1&{window.address.split('?')[1]}", timeout=5)
+    kinds = lambda count: [page.readline()[:5] for _ in range(count)]  # noqa: E731
+    assert b"event" in kinds(8) and b"data:" in kinds(4)
+    frame, window.app.frame = window.app.frame, lambda: 1 / 0
+    time.sleep(0.4)
+    window.app.frame = frame
+    assert until(lambda: b"data:" in kinds(2)), "never came back"
+    window.app.do("watch", {"page": "p1", "on": False})
+    until(lambda: kinds(1) == [b":\n"])
+    assert b"data:" not in kinds(6)
+    window.app.do("watch", {"page": "p1", "on": True})
+    assert until(lambda: b"data:" in kinds(1))
+    window.closing.set()
+    rest = page.read()
+    assert b"event: bye" in rest
+    window.server.shutdown()
+    window.app.close()
+
+
+def check_hello():
+    """Another program on the port of an earlier start is not taken for Light Studio."""
+    stranger = socket.create_server(("127.0.0.1", 0))
+
+    def answer():
+        client, _ = stranger.accept()
+        client.recv(1000)
+        client.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi")
+        client.close()
+    threading.Thread(target=answer, daemon=True).start()
+    folder = Path(tempfile.mkdtemp(dir=FOLDER))
+    paths.write_json(folder / "open.json", {"address": f"http://127.0.0.1:{stranger.getsockname()[1]}/?key=x"})
+    assert not Window.already_open(folder, show=False)
+
+
 # ---- saved environments ------------------------------------------------------------------
+def check_saving():
+    """A file that is held for a moment is saved a moment later; a full disk is reported and never stops the rest."""
+    file, real, tries = FOLDER / "held.json", os.replace, []
+
+    def held(a, b):
+        tries.append(1)
+        if len(tries) < 3:
+            raise PermissionError("in use")
+        real(a, b)
+    os.replace = held
+    paths.write_json(file, {"a": 1})
+    os.replace = real
+    assert paths.read_json(file) == {"a": 1} and len(tries) == 3
+    h = open_hub(sim.Sim)
+    app, save = App(h, "full desk"), h.store.save
+
+    def full():
+        raise OSError(28, "No space left on device")
+    h.store.save = full
+    app.do("set", {"name": "brightness", "value": 0.5})
+    assert until(lambda: any("can't be saved" in m for m in app.state()["messages"]))
+    h.store.save = save
+    assert until(lambda: not app.state()["messages"]), app.state()["messages"]
+    assert paths.read_json(h.store.file)["environments"]["My desk"]["settings"]["brightness"] == 0.5
+    h.store.save = full
+    h.start()
+    assert until(lambda: h.sources[0].shown)
+    app.close()
+    assert not h.sources[0].shown, "lights not given back"
+
+
+def check_from_version_6():
+    """Everything from version 6 stays as it was: places, types you chose, and no first-time setup."""
+    saved = {"current": "B", "close_apps": ["Hue Sync"], "introduced": True, "looks": {"sim|Mouse|1": {"kind": "speaker"}},
+             "environments": {"A": {"devices": {}}, "B": {"seen_devices": True, "settings": {"mode": "pulse"}, "devices": {
+                 "sim|Keyboard|1": {"name": "Keyboard", "on": True, "x": 9.0, "y": 3.0, "turn": 0},
+                 "sim|Mouse|1": {"name": "Mouse", "on": True, "x": 10.0, "y": 3.0, "turn": 1}}}}}
+    earlier, paths.earlier = paths.earlier, lambda name: saved if name == "studio.json" else None
+    try:
+        from hub import from_before
+        s = store(old=from_before)
+    finally:
+        paths.earlier = earlier
+    h = open_hub(sim.Sim, saved=s)
+    mouse = h.scene.places["sim|Mouse|1"]
+    assert s.introduced and s.stay and s.current == "B" and h.settings.mode == "pulse"
+    assert (mouse.x, mouse.y, mouse.unit.kind) == (10.0, 3.0, "speaker"), "moved although you put it there"
+    h.close()
+
+
+def check_startup():
+    """Starting along with Windows: only this version's own entry is ever added or removed."""
+    desktop.RUN = f"Software\\Light Studio check {os.getpid()}"  # not the place Windows really looks
+    try:
+        assert not desktop.starts_along()
+        desktop.start_along(True)
+        assert desktop.starts_along() and desktop.command().endswith("--background")
+        mine, desktop.command = desktop.command, lambda: "another version"
+        desktop.start_along(False)
+        desktop.command = mine
+        assert desktop.starts_along(), "removed another version's entry"
+    finally:
+        desktop.start_along(False)
+        assert not desktop.starts_along()
+        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, desktop.RUN)
+
+
 def check_environments():
     h = open_hub(sim.Sim)
     keyboard = next(u.id for u in h.units() if u.name == "Keyboard")
@@ -546,11 +862,11 @@ def check_no_hue():
 def run(job):
     """One test, in its own process."""
     name, args = job
-    began = time.monotonic()
+    began = time.perf_counter()
     title = " ".join([name[6:].replace("_", " "), *(f"({a[0]})" for a in args)])
     try:
         globals()[name](*args)
-        return True, f"ok      {title}  ({time.monotonic() - began:.1f} s)"
+        return True, f"ok      {title}  ({time.perf_counter() - began:.1f} s)"
     except Exception as error:  # noqa: BLE001 - report every test
         line = error.__traceback__
         while line.tb_next:
@@ -561,8 +877,9 @@ def run(job):
 if __name__ == "__main__":
     jobs = [("check_effects", ([setup],)) for setup in sim.SETUPS]
     jobs += [(n, ()) for n in list(globals()) if n.startswith("check_") and n != "check_effects"]
+    jobs = [job for job in jobs if not sys.argv[1:] or any(word in job[0] for word in sys.argv[1:])]
     good = True
-    with ProcessPoolExecutor(min(4, os.cpu_count() or 1)) as pool:
+    with ProcessPoolExecutor(min(8, max(2, (os.cpu_count() or 2) // 2))) as pool:
         for passed, line in pool.map(run, jobs):
             good = good and passed
             print(line, flush=True)

@@ -7,6 +7,7 @@ sends one protocol or the other, so we talk to the keyboard ourselves.
 import ctypes as C
 import os
 import re
+import time
 
 import paths
 from shapes import Unit
@@ -137,11 +138,12 @@ class Apex(Source):
     def __init__(self, hub):
         super().__init__(hub)
         self.keyboard = self.last = None
+        self.sent = 0.0
 
     def look(self):
+        if self.keyboard:  # in use. Searching takes 30 ms, and a failed update tells it was unplugged anyway
+            return self.units
         if not present():
-            if self.keyboard:
-                raise Lost("the keyboard was unplugged")
             return []
         return [Unit("apex|1614", OPENRGB_NAME, "keyboard",
                      [("Keyboard", len(LIT), (len(LIT), 1, list(range(len(LIT)))))], [NAMES[c] for c in LIT])]
@@ -152,11 +154,14 @@ class Apex(Source):
 
     def show(self, frames):
         unit, colors = frames[0]
-        leds = self.hub.leds(unit, colors)
-        if leds != self.last:  # nothing to send while it stays the same
+        leds, now = self.hub.leds(unit, colors), time.perf_counter()
+        if leds != self.last or now - self.sent > 2:  # while nothing changes, only to notice that it was unplugged
             by_key = dict(zip(LIT, leds))
-            self.keyboard.colors([by_key.get(TWINS.get(code, code), (0, 0, 0)) for code in KEYS])
-            self.last = leds
+            try:
+                self.keyboard.colors([by_key.get(TWINS.get(code, code), (0, 0, 0)) for code in KEYS])
+            except OSError as error:
+                raise Lost(str(error) if present() else "The keyboard was unplugged") from None
+            self.last, self.sent = leds, now
 
     def release(self):
         if self.keyboard:

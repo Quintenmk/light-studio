@@ -1,22 +1,25 @@
 // The screens: Menu, Your lights (first check) and one environment, with Effects and Settings below the desk.
 "use strict";
 
-const KEY = new URLSearchParams(location.search).get("key");
+const KEY = new URLSearchParams(location.search).get("key"), PAGE = Math.random().toString(36).slice(2);
 const $ = id => document.getElementById(id);
-const MODES = { shot: ["Shot", "Charges up and fires across the desk"], surge: ["Surge", "A wave from one side to the other"],
-  pulse: ["Pulse", "A ring that grows from the middle"] };
+const MODES = { shot: ["Shot", "Fires across the desk"], surge: ["Surge", "A wave from side to side"], pulse: ["Pulse", "A ring from the middle"],
+  music: ["Music", "Rings on the beat"], screen: ["Screen", "The colors on your screen"] };
+const FOLLOWS = { music: "Follows the sound this PC plays. Nothing is recorded or sent.", screen: "Follows your main screen. Nothing is recorded or sent." };
 const pct = v => Math.round(v * 100) + "%", sec = v => v.toFixed(1) + " s", num = n => v => v.toFixed(n);
 const SLIDERS = {
   charge: ["Charge-up", sec], shot_speed: ["Bullet speed", v => v + " keys/s"], after: ["Pause after the hit", sec],
   curve: ["Acceleration", num(2)], tail_keys: ["Tail length", v => v + (v === 1 ? " key" : " keys")], shot_rows: ["Width", v => v + " rows"],
   surge_speed: ["Speed", v => v + " keys/s"], surge_curve: ["Acceleration", num(2)], surge_gap: ["Time between passes", v => v.toFixed(2) + " s"],
   pulse_step: ["Ring speed", v => (1 / v).toFixed(1) + " keys/s", true], pulse_interval: ["Time between pulses", sec], pulse_thickness: ["Ring thickness", v => v.toFixed(1) + " keys"],
+  music_sense: ["Sensitivity", pct], music_speed: ["Ring speed", v => v + " keys/s"], music_hold: ["Afterglow", v => v.toFixed(2) + " s"],
+  screen_calm: ["Smoothness", v => v ? v.toFixed(2) + " s" : "Off"], screen_boost: ["Color strength", pct],
   color_drift: ["Drift speed", num(3)], tail_shift: ["Tail color shift", num(2)], brightness: ["Brightness", pct], hue_brightness: ["Hue brightness", pct],
 };
 const KIND = { "led strip": "LED strip", "drive": "Drive", "other": "Something else", "memory": "Memory (RAM)" };
 const kindName = k => KIND[k] || k[0].toUpperCase() + k.slice(1);
 const TOUR = [
-  ["Put everything in its place", "Drag each device to where it stands on your desk. Need to rotate one? Click it, then Turn."],
+  ["Put everything in its place", "Drag each device to where it stands on your desk, or click it and use the arrow keys. Need to rotate one? Click it, then Turn."],
   ["Check who is who", "Click a device and press Blink. The real one flashes, so you know it is the right one."],
   ["Pick an effect", "Choose one below and play with the sliders. The preview shows it right away."],
   ["Turn on the lights", "Press Start lights. You can keep changing everything while they run."],
@@ -180,14 +183,17 @@ function slider(name) {
 }
 function effectsPanel() {
   const s = S.settings, own = s.palette === "custom";
-  when($("panel"), ["effects", S.current, s.mode, s.palette, s.color_mode, own && s.custom_colors.length, tour === 2], () => {
+  when($("panel"), ["effects", S.current, s.mode, s.palette, s.color_mode, own && s.custom_colors.length, tour === 2, S.live], () => {
     const names = Object.keys(S.specs).filter(n => S.specs[n][3] === MODES[s.mode][0]);
     const set = (name, value) => act("set", { name, value });
     const colorsChanged = list => set("custom_colors", list);
     return [el("div", { class: "effects" },
       el("div", { class: tour === 2 ? "hint" : "" }, Object.entries(MODES).map(([m, [name, about]]) =>
         el("button", { type: "button", class: "mode", "aria-pressed": s.mode === m, onclick: () => set("mode", m) }, el("b", {}, name), el("span", {}, about)))),
-      el("div", { "data-scroll": "" }, el("div", { class: "sliders" }, names.map(slider))),
+      el("div", { "data-scroll": "" }, el("div", { class: "sliders" }, names.map(slider)), FOLLOWS[s.mode] && el("div", { class: "follows" },
+        s.mode === "music" && el("div", { id: "hear", class: "hear", title: "What it hears" }, el("i"), el("b")),
+        S.live && el("p", { class: "warn" }, S.live), el("p", { class: "dim" }, FOLLOWS[s.mode]))),
+      s.mode === "screen" ? el("div", { "data-scroll": "" }, el("div", { class: "stack" }, el("h3", {}, "Colors"), el("p", { class: "dim" }, "They come from your screen."), levels(), resetLink())) :
       el("div", { "data-scroll": "" }, el("h3", {}, "Colors"),
         el("div", { class: "palettes" }, [...Object.entries(S.palettes), ["custom", s.custom_colors]].map(([name, stops]) => {
           const strip = el("i"); strip.style.background = stops.length > 1 ? `linear-gradient(to right, ${stops.join(",")})` : stops[0];
@@ -199,20 +205,28 @@ function effectsPanel() {
           s.custom_colors.length > 1 && button("\u2212", () => colorsChanged(S.settings.custom_colors.slice(0, -1)), "", { "aria-label": "Remove the last color" })),
         el("div", { class: "two" }, [["drift", "Drift slowly"], ["alternate", "Take turns"]].map(([m, name]) =>
           button(name, () => set("color_mode", m), "", { "aria-pressed": s.color_mode === m }))),
-        el("div", { class: "stack" }, s.color_mode === "drift" && [slider("color_drift"), slider("tail_shift")], slider("brightness"), S.devices.some(d => d.hue) && slider("hue_brightness")),
-        el("p", {}, button("Reset effects", async () => { if (await ask({ title: "Reset effects and colors?", text: "Your devices stay where they are.", ok: "Reset" })) { await act("reset"); $("panel").dataset.key = ""; } }, "link")))),
+        el("div", { class: "stack" }, s.color_mode === "drift" && [slider("color_drift"), ["shot", "surge"].includes(s.mode) && slider("tail_shift")], levels()), resetLink())),
     ];
   });
+}
+const levels = () => [slider("brightness"), S.devices.some(d => d.hue) && slider("hue_brightness")];
+const resetLink = () => el("p", {}, button("Reset effects", async () => {
+  if (await ask({ title: "Reset effects and colors?", text: "Your devices stay where they are.", ok: "Reset" })) { await act("reset"); $("panel").dataset.key = ""; } }, "link"));
+let beat = "";
+function hear(level, count) { // the bar shows the bass, the dot every beat it finds
+  const bar = $("hear"); if (!bar) return;
+  bar.style.setProperty("--level", parseInt(level, 16) / 255);
+  if (count !== beat) { beat = count; const dot = bar.querySelector("b"); dot.classList.remove("on"); void dot.offsetWidth; dot.classList.add("on"); }
 }
 
 // ---- settings ----
 function settingsPanel() {
   if (detail && !device(detail)) detail = null;
-  const d = detail && device(detail), content = { devices: () => d ? detailPart(d) : devicesPart(), route: routePart, hue: () => [huePart()], apps: appsPart }[part];
+  const d = detail && device(detail), content = { devices: () => d ? detailPart(d) : devicesPart(), route: routePart, hue: () => [huePart()], apps: appsPart, general: generalPart }[part];
   const key = { devices: d ? [d.id, d.name, d.kind, d.shape, d.lights, d.on, d.turn, d.changed] : [S.devices.map(x => [x.id, x.name, x.on, x.kind, x.new, x.turn]), S.missing, S.strips, S.searching],
-    route: [S.route, onDesk().map(x => [x.id, x.name])], hue: S.hue, apps: S.apps }[part];
+    route: [S.route, onDesk().map(x => [x.id, x.name])], hue: S.hue, apps: S.apps, general: [S.stay, S.along] }[part];
   when($("panel"), ["settings", part, !!S.hue, key], () => [el("div", { class: "settings" },
-    el("nav", {}, [["devices", "Devices"], ["route", "Route"], S.hue && ["hue", "Philips Hue"], ["apps", "Other apps"]].filter(Boolean).map(([id, name]) =>
+    el("nav", {}, [["devices", "Devices"], ["route", "Route"], S.hue && ["hue", "Philips Hue"], ["apps", "Other apps"], ["general", "General"]].filter(Boolean).map(([id, name]) =>
       button(name, () => { part = id; detail = null; render(); }, "", { "aria-current": part === id }))),
     el("div", { "data-scroll": "" }, content()))]);
 }
@@ -222,7 +236,7 @@ function toggle(d) {
 function devicesPart() {
   return [el("div", { class: "row" }, el("h2", {}, "Devices"), button("Search again", () => act("search"), "push", { disabled: S.searching }),
     S.strips.length > 0 && button("Add an LED strip", addStrip),
-    button("Arrange for me", async () => { if (await ask({ title: "Arrange everything again?", text: "Every device goes back to its usual place.", ok: "Arrange" })) act("arrange"); })),
+    button("Arrange for me", async () => { if (await ask({ title: "Arrange everything again?", text: "Every device goes back to its usual place.", ok: "Arrange" })) { remember(); act("arrange"); } })),
   S.devices.length ? null : el("p", { class: "dim" }, S.searching ? "Searching..." : "No lights found."),
   el("div", { class: "devs" }, S.devices.map(d => el("article", { class: "dev" + (d.on ? "" : " isoff") }, el("canvas", { "data-dev": d.id }),
     button("", () => { detail = picked = d.id; render(); }, "open", { "aria-label": `Open ${d.name}` }),
@@ -235,7 +249,7 @@ function detailPart(d) {
     el("div", { class: "fields" }, el("div", { class: "row" }, el("h2", {}, d.name), toggle(d)),
       el("label", {}, "Type", kinds),
       el("div", {}, el("h3", {}, "Shape and lights"), el("p", { class: "dim" }, `${d.shape}. ${lightsOf(d)}.`)),
-      el("div", { class: "row" }, button("Blink", () => act("identify", { id: d.id })), button("Turn", () => act("turn", { id: d.id })),
+      el("div", { class: "row" }, button("Blink", () => act("identify", { id: d.id })), button("Turn", () => turn(d.id)),
         d.lights.length > 1 && !d.grid && button("Lights in the wrong place?", () => pointOut(d)),
         d.resizable && button("Number of LEDs", async () => { const n = await ask({ title: "How many LEDs does it have?", value: d.lights.length, type: "number", min: 1, max: d.resizable }); if (n) act("strip", { id: d.id, count: Number(n) }); })),
       d.changed && button("Go back to what was detected", async () => { await act("kind", { id: d.id, kind: null }); }, "link")))];
@@ -247,7 +261,7 @@ function routePart() {
   return [el("div", { class: "fields" }, el("h2", {}, "Route"),
     el("p", { class: "dim" }, r.start || r.end ? "You chose where Shot and Surge start or end." : "Follows your desk: from the leftmost device to the rightmost. Move a device and the route moves along."),
     r.from && el("p", {}, r.from === r.to ? `Across ${name(r.from)}` : `${name(r.from)} \u2192 ${name(r.to)}`),
-    pick("start", "Starts at", "Leftmost device"), pick("end", "Ends at", "Rightmost device"), pick("center", "Pulse starts at", "Keyboard, or the middle"))];
+    pick("start", "Starts at", "Leftmost device"), pick("end", "Ends at", "Rightmost device"), pick("center", "Pulse and Music start at", "Keyboard, or the middle"))];
 }
 function huePart() {
   const h = S.hue, link = h.link, box = el("div", { class: "stack" }, el("h2", {}, "Philips Hue"));
@@ -265,9 +279,15 @@ function huePart() {
   box.append(el("div", {}, button(h.connected ? "Connect another bridge" : "Connect a bridge", () => act("hue_find"))));
   return box;
 }
-function appRow(a) {
-  return el("div", { class: "app" }, el("button", { type: "button", class: "switch", role: "switch", "aria-checked": a.close, "aria-label": `Close ${a.name} on start`, onclick: () => act("app", { name: a.name, close: !a.close }) }),
-    el("div", {}, el("p", {}, `Close ${a.name} when I start the lights`), a.about && el("p", { class: "dim" }, a.about[0].toUpperCase() + a.about.slice(1) + ".")));
+function choice(on, title, about, onclick) {
+  return el("div", { class: "app" }, el("button", { type: "button", class: "switch", role: "switch", "aria-checked": on, "aria-label": title, onclick }),
+    el("div", {}, el("p", {}, title), about && el("p", { class: "dim" }, about)));
+}
+const appRow = a => choice(a.close, `Close ${a.name} when I start the lights`, a.about && a.about[0].toUpperCase() + a.about.slice(1) + ".", () => act("app", { name: a.name, close: !a.close }));
+function generalPart() {
+  return [el("h2", {}, "General"),
+    choice(S.stay, "Keep the lights on when I close the window", "Light Studio stays next to the clock, perhaps behind the ^ arrow. Click its icon to open it, or right-click to stop the lights or quit.", () => act("stay", { on: !S.stay })),
+    S.demo ? null : choice(S.along, "Turn on my lights when Windows starts", "With the environment you used last. No window opens.", () => act("along", { on: !S.along }))];
 }
 function appsPart() {
   return [el("h2", {}, "Other lighting apps"), el("p", { class: "dim" }, S.apps.length ? "Two apps on the same lights make them flicker." : "No other lighting apps are running."), ...S.apps.map(appRow)];
@@ -360,7 +380,29 @@ function at(e) {
   const hit = S.example.length ? null : onDesk().sort((a, b) => layer(b) - layer(a)).find(d => { const [w, h] = half(d); return Math.abs(x - d.x) < w + 0.3 && Math.abs(y - d.y) < h + 0.3; });
   return { x, y, hit };
 }
+// Undo for moving and turning: where everything stood, newest last
+const before = [];
+let nudged = null; // where the arrow keys have put a device; what Light Studio reports is a moment behind
+function remember() { before.push([S.current, onDesk().map(d => [d.id, d.x, d.y, d.turn])]); if (before.length > 50) before.shift(); }
+function undo() {
+  nudged = null;
+  while (before.length) { const [name, places] = before.pop(); if (name === S.current) return act("place", { places }); }
+}
+const turn = id => { remember(); act("turn", { id }); };
+addEventListener("keydown", e => {
+  if (!S || view !== "env" || $("dialog").open || S.example.length || /INPUT|SELECT/.test(e.target.tagName)) return;
+  if (e.ctrlKey && e.key.toLowerCase() === "z") { e.preventDefault(); undo(); return; }
+  const way = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key], d = picked && device(picked);
+  if (!way || !d || document.querySelector(".menu")) return;
+  e.preventDefault();
+  const now = performance.now(), step = e.shiftKey ? 1 : 0.25;
+  if (!nudged || nudged.id !== d.id || now - nudged.at > 800) { remember(); nudged = { id: d.id, x: d.x, y: d.y }; } // a row of small steps is undone at once
+  nudged.at = now; nudged.x += way[0] * step; nudged.y += way[1] * step;
+  d.x = nudged.x; d.y = nudged.y; act("move", { id: d.id, x: d.x, y: d.y });
+});
 deskCanvas.addEventListener("pointerdown", e => {
+  if (/INPUT|SELECT/.test(document.activeElement?.tagName)) document.activeElement.blur(); // so the arrow keys move the device
+  nudged = null;
   const p = at(e); picked = p.hit ? p.hit.id : null; if (bar === "settings" && part === "devices" && detail && picked) detail = picked;
   if (p.hit) { drag = { id: p.hit.id, dx: p.hit.x - p.x, dy: p.hit.y - p.y, moved: false, x: p.hit.x, y: p.hit.y, sent: 0 }; deskCanvas.setPointerCapture(e.pointerId); }
   render();
@@ -370,6 +412,7 @@ deskCanvas.addEventListener("pointermove", e => {
   if (!drag) return;
   const x = p.x + drag.dx, y = p.y + drag.dy;
   if (!drag.moved && Math.hypot(x - drag.x, y - drag.y) * cam.k < 4) return;
+  if (!drag.moved) remember();
   Object.assign(drag, { moved: true, x, y }); $("tools").hidden = true;
   if (performance.now() - drag.sent > 40) { drag.sent = performance.now(); act("move", { id: drag.id, x, y }); }
 });
@@ -380,7 +423,7 @@ function tools() {
   box.hidden = !d; if (!d) return;
   if (box.dataset.id !== d.id) {
     box.dataset.id = d.id;
-    box.replaceChildren(button("Blink", () => act("identify", { id: d.id })), button("Turn", () => act("turn", { id: d.id })), button("Settings", () => { bar = "settings"; part = "devices"; detail = d.id; render(); }));
+    box.replaceChildren(button("Blink", () => act("identify", { id: d.id })), button("Turn", () => turn(d.id)), button("Settings", () => { bar = "settings"; part = "devices"; detail = d.id; render(); }));
   }
   const [, hh] = half(d), w = deskCanvas.clientWidth, h = deskCanvas.clientHeight;
   box.style.left = Math.min(w - 120, Math.max(120, (d.x - cam.x) * cam.k + w / 2)) + "px";
@@ -421,18 +464,22 @@ $("envName").addEventListener("click", () => menu($("envName"), [
   S.environments.length > 1 && ["Delete", async () => { if (await ask({ title: `Delete ${S.current}?`, text: "This can't be undone.", ok: "Delete" })) act("delete"); }],
 ].filter(x => x !== false)));
 
-const stream = new EventSource("/events?key=" + encodeURIComponent(KEY));
+const stream = new EventSource(`/events?key=${encodeURIComponent(KEY)}&page=${PAGE}`);
 stream.addEventListener("state", e => {
   S = JSON.parse(e.data);
   if (!view) { firstCheck = !S.introduced; show(S.introduced ? "home" : "check"); } else render();
 });
 stream.onmessage = e => {
-  const [version, which, hex] = e.data.split(" "); if (!S || Number(version) !== S.version) return;
+  const [version, which, hex, heard] = e.data.split(" "); if (!S || Number(version) !== S.version) return;
+  if (heard) hear(heard.slice(0, 2), heard.slice(2));
   const list = which === "example" ? S.example : S.order.map(device), out = {}; let i = 0;
   for (const d of list) { if (!d) return; out[d.id] = d.lights.map(() => { const v = parseInt(hex.substr(6 * i++, 6), 16); return [v >> 16, v >> 8 & 255, v & 255]; }); }
   colors = out;
 };
 let lost;
 stream.onerror = () => { lost = lost || setTimeout(() => { $("gone").hidden = false; stream.close(); window.close(); }, 3000); };
-stream.onopen = () => { clearTimeout(lost); lost = null; };
+const watch = () => act("watch", { page: PAGE, on: !document.hidden }); // minimized or covered: no need to send colors
+stream.onopen = () => { clearTimeout(lost); lost = null; if (document.hidden) watch(); };
+stream.addEventListener("bye", () => { stream.close(); $("gone").hidden = false; window.close(); });
+document.addEventListener("visibilitychange", watch);
 frame();

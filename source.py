@@ -79,10 +79,10 @@ class Source:
             self.hub.units_changed()
 
     def _run(self):
-        frames, count_from = 0, time.monotonic()
+        frames, count_from = 0, time.perf_counter()
         due = count_from  # when the next update should go out; keeps the average speed right
         while not self.closing.is_set():
-            began = time.monotonic()
+            began = time.perf_counter()
             pause = 0.25
             try:
                 if began >= self.look_at:
@@ -109,14 +109,18 @@ class Source:
                 except Exception:  # noqa: BLE001
                     pass
                 self._set_units([], str(error) or type(error).__name__)
-                self.look_at, pause = time.monotonic() + self.RETRY, self.RETRY
+                self.look_at, pause = time.perf_counter() + self.RETRY, self.RETRY
             if began - count_from >= 2:
                 self.fps, frames, count_from = frames / (began - count_from), 0, began
-            due = max(due + pause, time.monotonic() - pause)
-            self.nudge.wait(max(0.001, due - time.monotonic()))
+            due = max(due + pause, time.perf_counter() - pause)
+            left = max(0.001, due - time.perf_counter())
+            if self.controlling:  # sleep is exact; waiting for a nudge can take 16 ms longer than asked
+                time.sleep(left)
+            else:
+                self.nudge.wait(left)
             if self.nudge.is_set():
                 self.nudge.clear()
-                due = time.monotonic()
+                due = time.perf_counter()
                 if pause == self.RETRY:
                     self.look_at = 0.0
         try:

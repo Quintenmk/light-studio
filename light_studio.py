@@ -1,6 +1,7 @@
-"""Light Studio 6: one light show over any set of devices.
+"""Light Studio 7: one light show over any set of devices.
 
     pythonw light_studio.py                     your own lights
+    pythonw light_studio.py --background        no window: lights on, and an icon next to the clock
     pythonw light_studio.py --demo "full desk"  simulated devices (see sim.py for the setups)
 
 Python finds and drives the lights; the window is a page (ui/) that only this program can talk to.
@@ -20,6 +21,7 @@ from web import Window
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--demo", choices=list(sim.SETUPS), help="simulated devices instead of real ones")
+    parser.add_argument("--background", action="store_true", help="turn the lights on without opening the window")
     parser.add_argument("--no-window", action="store_true", help="only print the address of the page")
     options = parser.parse_args()
     if options.demo:
@@ -27,7 +29,7 @@ def main():
         hub = Hub(Store(folder / "studio.json", old=dict), [lambda h: sim.Sim(h, options.demo, delay=0.3)], exclusive=False)
     else:
         folder = paths.DATA
-        if Window.already_open(folder):
+        if Window.already_open(folder, show=not options.background):
             return
         from apex import Apex
         from orgb import OpenRGB
@@ -35,10 +37,14 @@ def main():
     app = App(hub, options.demo)
     window = Window(app, folder)
     hub.open()
+    background = options.background and hub.store.introduced
+    if background:
+        app.do("start", {})
     try:
-        window.run(show=not options.no_window)
+        window.run(show=not options.no_window, background=background)
     finally:
         app.close()
+        window.closed.set()
 
 
 if __name__ == "__main__":
