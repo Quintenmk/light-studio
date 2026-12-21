@@ -1,37 +1,43 @@
-"""Light Studio: run and tune the light show from a window, with a live preview of every device.
+"""Light Studio 5: one light show over any set of devices.
 
-    pythonw light_studio.py      (the "Light Studio" shortcut on the desktop starts this)
+    pythonw light_studio.py                     your own lights
+    pythonw light_studio.py --demo "full desk"  simulated devices (see sim.py for the setups)
 
-Everything changes live, even while the lights run, and is saved on its own (settings.json).
-Drag the stand, mouse and Hue bars in the preview to where they are on the desk; the effects follow.
-
-Layout: the preview on top (it grows with the window), then three panels:
-    controls (mode, start, devices) | settings of the chosen mode | colors and brightness
+The preview is on top. Below it are two pages: Effects (mode, colors, start) and Devices (what is
+connected, where the effects start and end, Hue, other lighting apps). Everything changes live, even
+while the lights run, and is saved on its own in the chosen environment.
 """
-import math
+import argparse
 import subprocess
+import sys
+import tempfile
+import threading
 import time
 import tkinter as tk
-from tkinter import colorchooser, messagebox, ttk
+from pathlib import Path
+from tkinter import colorchooser, messagebox, simpledialog, ttk
 
-import light_show as L
+import blocking
+import effects as E
+import hue
+import paths
+import sim
+from hub import Hub, Store
 
 BG, PANEL, CARD, FG, DIM, ACCENT, OFF = "#121218", "#1b1b24", "#24242f", "#ececf3", "#8d8da0", "#7c5cff", "#2b2b36"
 VALUE = "#b9a8ff"  # slider numbers
-CANVAS = "#0b0b0f"
-W, H = 1080, 330  # preview drawing size; it is scaled to fit the window
-KW = L.KEY_W * (W - 60)  # one key in the preview, in pixels
-TOP, DEPTH = 100, 6.25 * KW * 0.85  # keyboard's back edge, and one keyboard depth, in pixels
+CANVAS, WARN, BAD = "#0b0b0f", "#ffc266", "#ff6b6b"
+VIEW = (-5.4, -3.9, 23.9, 7.3)  # the part of the desk the preview always shows, in keys
 
 MODE_TEXT = {"shot": "Shot", "surge": "Surge", "pulse": "Pulse"}
 MODE_ABOUT = {
-    "shot": "The stand charges up and fires a shot over the keyboard and Hue bars into the mouse.",
-    "surge": "A wave that speeds up through the middle and slows down again near the mouse.",
-    "pulse": "A ring grows from the middle of the keyboard; then the stand, mouse and Hue bars light up.",
+    "shot": "The first device charges up and fires a shot across the desk into the last one.",
+    "surge": "A wave that travels from the first device to the last.",
+    "pulse": "A ring grows from the middle; the other devices light up as it reaches them.",
 }
 COLOR_ABOUT = {"drift": "All devices move slowly through the palette together.",
                "alternate": "Each shot, pass or pulse takes the next color of the palette."}
-TAB_OF_MODE = {"shot": "Shot", "surge": "Surge", "pulse": "Pulse"}
+IN_USE = "Another version of Light Studio is using the lights. Close it first, then try again."
 
 
 def seconds(v):
@@ -42,11 +48,6 @@ def count(word):
     return lambda v: f"{v:g} {word}" + ("" if v == 1 else "s")
 
 
-def wrap_to_width(label, parent, margin=4):
-    """Let a label's text wrap at whatever width its panel has."""
-    parent.bind("<Configure>", lambda e: label.configure(wraplength=max(100, e.width - margin)), add="+")
-
-
 def plain(step):
     decimals = len(f"{step}".split(".")[1]) if step < 1 else 0
     return lambda v: f"{v:.{decimals}f}"
@@ -55,7 +56,7 @@ def plain(step):
 # name: (label, how the value is shown, slider runs high-to-low)
 SLIDERS = {
     "brightness": ("Brightness", lambda v: f"{v * 100:.0f}%", False),
-    "hue_brightness": ("Hue bars", lambda v: f"{v * 100:.0f}%", False),
+    "hue_brightness": ("Hue lights", lambda v: f"{v * 100:.0f}%", False),
     "color_drift": ("Drift speed", plain(0.005), False),
     "tail_shift": ("Tail color shift", plain(0.01), False),
     "charge": ("Charge-up", lambda v: f"{v:.1f} s", False),
@@ -73,13 +74,6 @@ SLIDERS = {
 }
 
 
-def close_competitors():
-    """Close iCUE and Hue Sync, which would fight over the same lights; no window pops up."""
-    for exe in ("iCUE.exe", "HueSync.exe"):
-        subprocess.run(["taskkill", "/IM", exe, "/F"], capture_output=True,
-                       creationflags=subprocess.CREATE_NO_WINDOW)
-
-
 def hex_of(rgb):
     return "#%02x%02x%02x" % tuple(max(0, min(255, v)) for v in rgb)
 
@@ -90,11 +84,11 @@ class Slider(tk.Frame):
 
     PAD, R = 10, 8
 
-    def __init__(self, parent, name, on_change):
+    def __init__(self, parent, name, value, on_change):
         super().__init__(parent, bg=PANEL)
-        _, low, high, step, _, _ = L.SPECS[name]
+        _, low, high, step, _ = E.SPECS[name]
         self.name, self.low, self.high, self.step = name, low, high, step
-        self.integer = isinstance(L.SPECS[name][0], int)
+        self.integer = isinstance(E.SPECS[name][0], int)
         text, self.fmt, self.reverse = SLIDERS[name]
         self.on_change = on_change
         top = tk.Frame(self, bg=PANEL)
@@ -104,7 +98,7 @@ class Slider(tk.Frame):
         self.number.pack(side="right")
         self.track = tk.Canvas(self, height=22, bg=PANEL, highlightthickness=0, cursor="hand2")
         self.track.pack(fill="x")
-        self.value = getattr(L.S, name)
+        self.value = value
         self.track.bind("<Configure>", lambda _e: self.draw())
         self.track.bind("<Button-1>", self.pointer)
         self.track.bind("<B1-Motion>", self.pointer)
@@ -148,24 +142,37 @@ class Slider(tk.Frame):
 
 
 class Studio(tk.Tk):
-    def __init__(self):
+    def __init__(self, hub, demo=None):
         super().__init__()
-        self.title("Light Studio")
+        self.hub, self.demo = hub, demo
+        self.title("Light Studio 5" + (f" - demo: {demo}" if demo else ""))
         self.configure(bg=BG)
-        self.geometry("1120x830+20+10")
-        self.minsize(1000, 720)
-        self.engine = L.Engine()
-        self.stand, self.keys, self.mouse = L.layout()
-        self.hue = L.hue_leds()
-        self.leds = self.stand + self.keys + self.mouse + self.hue
-        self.vars, self.sliders, self.dragging = {}, {}, None
-        self.items, self.centers = [], {}
+        self.geometry("1120x880+20+10")
+        self.minsize(1000, 780)
+        self.dragging = None
+        self.items, self.boxes = [], {}
         self.k, self.ox, self.oy = 1.0, 0.0, 0.0  # preview scale and offset
         self._save_job = self._draw_job = None
+        self.drawn = self.listed = None
+        self.example = E.Scene([E.Place(u, *spot) for u, spot in self._example()])
+        self.scene = self.hub.scene
+        self.starting, self.problem, self.others, self.linking = False, "", [], None
+        self.page = tk.StringVar(value="devices" if hub.store.first_time else "effects")
         self._style()
         self._build()
         self.protocol("WM_DELETE_WINDOW", self.quit_app)
-        self.after(30, self.tick)
+        self.hub.open()
+        self.look_for_apps()
+        self._tick_job = self.after(30, self.tick)
+
+    @staticmethod
+    def _example():
+        spots = {"Headphone stand": (-2.7, 3.75), "Keyboard": (9.125, 3.125), "Mouse": (20.9, 3.75)}
+        return [(u, u.spot or spots[u.name]) for u in sim.SETUPS["full desk"]()]
+
+    @property
+    def s(self):
+        return self.hub.settings
 
     # ---- look ----
     def _style(self):
@@ -215,15 +222,23 @@ class Studio(tk.Tk):
     # ---- layout ----
     def _build(self):
         self.columnconfigure(0, weight=1)
-        self.rowconfigure(0, weight=1)
-        self.canvas = tk.Canvas(self, bg=CANVAS, highlightthickness=0, width=W, height=H)
-        self.canvas.grid(row=0, column=0, sticky="nsew", padx=16, pady=(14, 0))
+        self.rowconfigure(1, weight=1)
+        self._build_top()
+        self.canvas = tk.Canvas(self, bg=CANVAS, highlightthickness=0, width=1080, height=330)
+        self.canvas.grid(row=1, column=0, sticky="nsew", padx=16, pady=(10, 0))
         self.canvas.bind("<Configure>", lambda _e: self.redraw_soon())
-        ttk.Label(self, text="Tip: drag the stand, mouse and Hue bars to where they are on your desk.",
-                  style="Tip.TLabel").grid(row=1, column=0, sticky="w", padx=18, pady=(4, 8))
+        self.notice = ttk.Label(self, text="", style="Tip.TLabel")
+        self.notice.grid(row=2, column=0, sticky="w", padx=18, pady=(4, 6))
 
-        body = ttk.Frame(self, style="Back.TFrame")
-        body.grid(row=2, column=0, sticky="nsew", padx=16, pady=(0, 16))
+        pages = ttk.Frame(self, style="Back.TFrame")
+        pages.grid(row=3, column=0, sticky="nsew", padx=16, pady=(0, 16))
+        pages.columnconfigure(0, weight=1)
+        pages.rowconfigure(0, weight=1, minsize=400)
+        self.effects_page = ttk.Frame(pages, style="Back.TFrame")
+        self.devices_page = ttk.Frame(pages, style="Back.TFrame")
+        for page in (self.effects_page, self.devices_page):
+            page.grid(row=0, column=0, sticky="nsew")
+        body = self.effects_page
         body.columnconfigure(0, minsize=300)
         body.columnconfigure(1, weight=3, uniform="panels")
         body.columnconfigure(2, weight=2, uniform="panels")
@@ -233,60 +248,70 @@ class Studio(tk.Tk):
         self.mode_panel = ttk.Frame(body, padding=16)
         self.mode_panel.grid(row=0, column=1, sticky="nsew", padx=(0, 10))
         self.mode_panel.bind("<Configure>", lambda e: self.mode_about.configure(wraplength=max(200, e.width - 36)))
-        colors = ttk.Frame(body, padding=16)
-        colors.grid(row=0, column=2, sticky="nsew")
-
+        self.color_panel = ttk.Frame(body, padding=16)
+        self.color_panel.grid(row=0, column=2, sticky="nsew")
         self._build_controls(controls)
-        self._build_colors(colors)
-        self._build_mode_panel()
+        self._build_devices()
+        self.show_settings()
+        self.show_page()
+
+    def _build_top(self):
+        top = ttk.Frame(self, style="Back.TFrame")
+        top.grid(row=0, column=0, sticky="ew", padx=16, pady=(12, 0))
+        self.segmented(top, self.page, [("effects", "Effects"), ("devices", "Devices")],
+                       self.show_page).pack(side="left")
+        ttk.Label(top, text="Environment", style="Tip.TLabel").pack(side="left", padx=(24, 6))
+        self.env_var = tk.StringVar(value=self.hub.store.current)
+        self.env_box = ttk.Combobox(top, textvariable=self.env_var, state="readonly", width=22)
+        self.env_box.pack(side="left")
+        self.env_box.bind("<<ComboboxSelected>>", lambda _e: self.switch(self.env_var.get()))
+        for text, command in (("New", self.new_env), ("Rename", self.rename_env), ("Delete", self.delete_env)):
+            ttk.Button(top, text=text, style="Small.TButton", takefocus=False, command=command).pack(side="left", padx=(6, 0))
+        if not self.demo and version_4():
+            ttk.Button(top, text="Back to version 4", style="Small.TButton", takefocus=False,
+                       command=self.back_to_4).pack(side="right")
+        self.list_envs()
+
+    def show_page(self):
+        (self.effects_page if self.page.get() == "effects" else self.devices_page).tkraise()
 
     def _build_controls(self, panel):
         ttk.Label(panel, text="Mode", style="Head.TLabel").pack(anchor="w")
-        self.mode_var = tk.StringVar(value=L.S.mode)
-        self.segmented(panel, self.mode_var, [(m, MODE_TEXT[m]) for m in L.MODE_NAMES],
+        self.mode_var = tk.StringVar()
+        self.segmented(panel, self.mode_var, [(m, MODE_TEXT[m]) for m in E.MODE_NAMES],
                        self.mode_changed).pack(fill="x", pady=(6, 12))
         self.go = ttk.Button(panel, text="Start lights", style="Go.TButton", takefocus=False, command=self.toggle)
         self.go.pack(fill="x")
         self.status = ttk.Label(panel, text="", style="Dim.TLabel", wraplength=268)
-        self.status.pack(anchor="w", pady=(6, 14))
-
-        ttk.Label(panel, text="Devices", style="Head.TLabel").pack(anchor="w")
-        row = ttk.Frame(panel)
-        row.pack(fill="x", pady=(6, 2))
-        self.device_buttons = {}
-        for i, (name, text) in enumerate((("keyboard", "Keyboard"), ("hue", "Hue bars"))):
-            var = tk.BooleanVar(value=getattr(L.S, name))
-            button = ttk.Checkbutton(row, variable=var, style="Seg.Toolbutton", takefocus=False,
-                                     command=lambda n=name: self.device_changed(n))
-            button.grid(row=0, column=i, sticky="ew", padx=(0 if i == 0 else 3, 0))
-            row.columnconfigure(i, weight=1, uniform="dev")
-            self.vars[name], self.device_buttons[name] = var, (button, text)
-            self.label_device(name)
-        ttk.Label(panel, text="Stand and mouse are always on. Changes apply at the next Start.",
-                  style="Dim.TLabel", wraplength=268).pack(anchor="w", pady=(0, 14))
-
+        self.status.pack(anchor="w", pady=(8, 14))
         bottom = ttk.Frame(panel)
         bottom.pack(side="bottom", fill="x")
         ttk.Label(bottom, text="Changes are saved automatically.", style="Dim.TLabel").pack(anchor="w", pady=(0, 4))
-        ttk.Button(bottom, text="Reset positions", style="Small.TButton", takefocus=False,
-                   command=self.reset_positions).pack(side="left")
-        ttk.Button(bottom, text="Reset everything...", style="Small.TButton", takefocus=False,
-                   command=self.reset).pack(side="left", padx=(6, 0))
+        ttk.Button(bottom, text="Reset effects and colors...", style="Small.TButton", takefocus=False,
+                   command=self.reset).pack(side="left")
 
-    def _build_colors(self, panel):
+    def show_settings(self):
+        """Fill the page from the chosen environment."""
+        self.mode_var.set(self.s.mode)
+        self._build_mode_panel()
+        self._build_colors()
+
+    def _build_colors(self):
+        panel = self.color_panel
+        for child in panel.winfo_children():
+            child.destroy()
         panel.columnconfigure(0, weight=1)
         ttk.Label(panel, text="Colors", style="Head.TLabel").grid(row=0, column=0, sticky="w")
-        self.palette_var = tk.StringVar(value=L.S.palette)
-        box = ttk.Combobox(panel, textvariable=self.palette_var, values=L.CHOICES["palette"][1], state="readonly")
+        self.palette_var = tk.StringVar(value=self.s.palette)
+        box = ttk.Combobox(panel, textvariable=self.palette_var, values=E.CHOICES["palette"][1], state="readonly")
         box.grid(row=1, column=0, sticky="ew", pady=(6, 6))
         box.bind("<<ComboboxSelected>>", lambda _e: self.set_choice("palette", self.palette_var.get()))
-        self.color_mode_var = tk.StringVar(value=L.S.color_mode)
+        self.color_mode_var = tk.StringVar(value=self.s.color_mode)
         self.segmented(panel, self.color_mode_var, [("drift", "Smooth drift"), ("alternate", "Alternate")],
                        lambda: self.set_choice("color_mode", self.color_mode_var.get())
                        ).grid(row=2, column=0, sticky="ew")
         self.color_about = ttk.Label(panel, style="Dim.TLabel", wraplength=240)
         self.color_about.grid(row=3, column=0, sticky="w", pady=(4, 6))
-        wrap_to_width(self.color_about, panel, margin=36)
 
         self.custom_row = ttk.Frame(panel)
         self.custom_row.grid(row=4, column=0, sticky="ew", pady=(0, 6))
@@ -295,14 +320,13 @@ class Studio(tk.Tk):
         line.pack(fill="x", pady=(2, 0))
         self.swatches = ttk.Frame(line)
         self.swatches.pack(side="left")
-        ttk.Button(line, text="−", width=3, takefocus=False, command=self.remove_color).pack(side="right")
+        ttk.Button(line, text="\u2212", width=3, takefocus=False, command=self.remove_color).pack(side="right")
         ttk.Button(line, text="+", width=3, takefocus=False, command=self.add_color).pack(side="right", padx=4)
 
         self.drift_rows = ttk.Frame(panel)
         self.drift_rows.grid(row=5, column=0, sticky="ew")
         for name in ("color_drift", "tail_shift"):
             self.add_slider(self.drift_rows, name)
-
         ttk.Label(panel, text="Brightness", style="Head.TLabel").grid(row=6, column=0, sticky="w", pady=(10, 0))
         light = ttk.Frame(panel)
         light.grid(row=7, column=0, sticky="ew", pady=(4, 0))
@@ -312,151 +336,335 @@ class Studio(tk.Tk):
 
     def _build_mode_panel(self):
         """Only the settings of the mode that is chosen."""
-        panel = self.mode_panel
+        panel, mode = self.mode_panel, self.s.mode
         for child in panel.winfo_children():
             child.destroy()
-        for name in [n for n in self.sliders if L.SPECS[n][5] in TAB_OF_MODE.values()]:
-            del self.sliders[name]
-        mode = L.S.mode
         ttk.Label(panel, text=f"{MODE_TEXT[mode]} settings", style="Head.TLabel").pack(anchor="w")
-        about = ttk.Label(panel, text=MODE_ABOUT[mode], style="Dim.TLabel",
-                          wraplength=max(200, panel.winfo_width() - 36))
-        about.pack(anchor="w", pady=(2, 8))
-        self.mode_about = about
-        for name, spec in L.SPECS.items():
-            if spec[5] == TAB_OF_MODE[mode]:
+        self.mode_about = ttk.Label(panel, text=MODE_ABOUT[mode], style="Dim.TLabel",
+                                    wraplength=max(200, panel.winfo_width() - 36))
+        self.mode_about.pack(anchor="w", pady=(2, 8))
+        for name, spec in E.SPECS.items():
+            if spec[4] == MODE_TEXT[mode]:
                 self.add_slider(panel, name)
 
     def add_slider(self, parent, name):
-        slider = Slider(parent, name, self.set_value)
-        slider.pack(fill="x", pady=(0, 6))
-        self.sliders[name] = slider
+        Slider(parent, name, getattr(self.s, name), self.set_value).pack(fill="x", pady=(0, 6))
+
+    # ---- devices page ----
+    def _build_devices(self):
+        page = self.devices_page
+        page.columnconfigure(0, weight=3, uniform="dev")
+        page.columnconfigure(1, weight=2, uniform="dev")
+        page.rowconfigure(0, weight=1)
+        left = ttk.Frame(page, padding=16)
+        left.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
+        head = ttk.Frame(left)
+        head.pack(fill="x")
+        ttk.Label(head, text="Your devices", style="Head.TLabel").pack(side="left")
+        ttk.Button(head, text="Guess places again", style="Small.TButton", takefocus=False,
+                   command=self.rearrange).pack(side="right")
+        ttk.Button(head, text="Search again", style="Small.TButton", takefocus=False,
+                   command=self.search_again).pack(side="right")
+        ttk.Label(left, text="Tick what takes part. Identify makes a device blink, so you know which one it is.",
+                  style="Dim.TLabel").pack(anchor="w", pady=(2, 6))
+        self.rows = self._scrolling(left)
+        side = ttk.Frame(page, padding=16)
+        side.grid(row=0, column=1, sticky="nsew")
+        self.side = self._scrolling(side)
+
+    @staticmethod
+    def _scrolling(parent):
+        """A list that gets a scroll bar when it is longer than its panel."""
+        holder = tk.Frame(parent, bg=PANEL)
+        holder.pack(fill="both", expand=True)
+        view = tk.Canvas(holder, bg=PANEL, highlightthickness=0, height=200, width=200)
+        bar = ttk.Scrollbar(holder, orient="vertical", command=view.yview)
+        view.pack(side="left", fill="both", expand=True)
+        view.configure(yscrollcommand=bar.set)
+        rows = ttk.Frame(view)
+        window = view.create_window(0, 0, window=rows, anchor="nw")
+
+        def fit(_event=None):
+            view.configure(scrollregion=view.bbox("all"))
+            if rows.winfo_reqheight() > view.winfo_height() > 1:
+                bar.pack(side="right", fill="y")
+            else:
+                bar.pack_forget()
+                view.yview_moveto(0)
+
+        def scroll(event):
+            if rows.winfo_reqheight() > view.winfo_height():
+                view.yview_scroll(-1 if event.delta > 0 else 1, "units")
+        rows.bind("<Configure>", fit)
+        view.bind("<Configure>", lambda e: (view.itemconfigure(window, width=e.width), fit()))
+        holder.bind("<Enter>", lambda _e: holder.bind_all("<MouseWheel>", scroll))
+        holder.bind("<Leave>", lambda _e: holder.unbind_all("<MouseWheel>"))
+        return rows
+
+    def hue_source(self):
+        return next((x for x in self.hub.sources if isinstance(x, hue.Hue)), None)
+
+    def list_devices(self):
+        """Rebuild the page when something about the devices changed."""
+        env, units = self.hub.store.environment, self.hub.units()
+        missing, h = self.hub.missing(), self.hue_source()
+        state = (self.hub.version, self.hub.store.current, tuple(missing), tuple(self.others), self.linking,
+                 self.searching(), tuple(x.message for x in self.hub.sources), h and (bool(h.conf), tuple(h.areas)))
+        if state == self.listed:
+            return
+        self.listed = state
+        for child in [*self.rows.winfo_children(), *self.side.winfo_children()]:
+            child.destroy()
+        names = self.names(units)
+        for unit in sorted(units, key=lambda u: (not u.usable, u.name, u.id)):
+            self._device_row(unit, names[unit.id], env["devices"].get(unit.id, {}))
+        for uid, name in missing if not self.searching() else []:
+            row = ttk.Frame(self.rows)
+            row.pack(fill="x", pady=2)
+            ttk.Label(row, text=name, foreground=DIM).pack(side="left", padx=(26, 8))
+            ttk.Label(row, text="not found", style="Dim.TLabel", foreground=WARN).pack(side="left")
+            ttk.Button(row, text="Remove", style="Small.TButton", takefocus=False,
+                       command=lambda u=uid: self.change(self.hub.forget, u)).pack(side="right")
+        if not units:
+            ttk.Label(self.rows, text="Searching..." if self.searching() else
+                      "No lights found. Check that they are plugged in, connect a Hue bridge on the right, "
+                      "or close other lighting apps. Then search again.", style="Dim.TLabel",
+                      wraplength=520).pack(anchor="w", pady=6)
+        self._route(names)
+        self._hue_panel(h)
+        self._apps_panel()
+
+    @staticmethod
+    def names(units):
+        """Two of the same get a number."""
+        counts, seen, out = {}, {}, {}
+        for u in units:
+            counts[u.name] = counts.get(u.name, 0) + 1
+        for u in units:
+            seen[u.name] = seen.get(u.name, 0) + 1
+            out[u.id] = f"{u.name} ({seen[u.name]})" if counts[u.name] > 1 else u.name
+        return out
+
+    def _tick(self, parent, on, command, text=""):
+        var = tk.BooleanVar(value=on)
+        tick = tk.Checkbutton(parent, text=text, variable=var, bg=PANEL, activebackground=PANEL, selectcolor=CARD,
+                              fg=FG, activeforeground=FG, highlightthickness=0, bd=0, takefocus=False,
+                              font=("Segoe UI", 10), command=lambda: command(var.get()))
+        tick.var = var
+        return tick
+
+    def _device_row(self, unit, name, saved):
+        row = ttk.Frame(self.rows)
+        row.pack(fill="x", pady=2)
+        tick = self._tick(row, bool(saved.get("on")) and unit.usable,
+                          lambda on: self.change(self.hub.change, unit.id, on=on, new=False))
+        tick.pack(side="left")
+        if unit.usable:
+            ttk.Button(row, text="Identify", style="Small.TButton", takefocus=False,
+                       command=lambda: self.identify(unit.id)).pack(side="right")
+        else:
+            tick.configure(state="disabled")
+        if unit.resizable:
+            ttk.Button(row, text="Number of LEDs...", style="Small.TButton", takefocus=False,
+                       command=lambda: self.strip_length(unit)).pack(side="right")
+        short = name if len(name) < 44 else "..." + name[-38:]
+        ttk.Label(row, text=short, foreground=FG if unit.usable else DIM).pack(side="left", padx=(2, 8))
+        count, fresh = len(unit.lights), saved.get("new") and unit.usable
+        if unit.usable:
+            ttk.Label(row, text="new" if fresh else f"{count} light" + ("" if count == 1 else "s"),
+                      style="Dim.TLabel", foreground=ACCENT if fresh else DIM).pack(side="left")
+        if unit.note:
+            ttk.Label(self.rows, text=unit.note, style="Dim.TLabel").pack(anchor="w", padx=(26, 0))
+
+    def _route(self, names):
+        side, env, places = self.side, self.hub.store.environment, self.hub.scene.places
+        ttk.Label(side, text="Route", style="Head.TLabel").pack(anchor="w")
+        grid = ttk.Frame(side)
+        grid.pack(fill="x", pady=(4, 12))
+        grid.columnconfigure(1, weight=1)
+        for i, (key, text, auto) in enumerate((("start", "Shot and Surge start at", "Automatic (leftmost)"),
+                                               ("end", "and end at", "Automatic (rightmost)"),
+                                               ("center", "Pulse starts at", "Automatic (keyboard or middle)"))):
+            ttk.Label(grid, text=text, style="Dim.TLabel").grid(row=i, column=0, sticky="w", pady=2)
+            ids = [None, *places]
+            box = ttk.Combobox(grid, state="readonly", values=[auto, *(names[p] for p in places)])
+            box.current(ids.index(env[key]) if env[key] in ids else 0)
+            box.grid(row=i, column=1, sticky="ew", padx=(8, 0), pady=2)
+            box.bind("<<ComboboxSelected>>",
+                     lambda _e, k=key, b=box, ids=ids: self.change(self.hub.route, **{k: ids[b.current()]}))
+
+    def _hue_panel(self, h):
+        if not h:
+            return
+        side = self.side
+        ttk.Label(side, text="Philips Hue", style="Head.TLabel").pack(anchor="w")
+        trouble = self.linking or h.message
+        text = trouble or ("Not connected." if not h.conf else "Connected." if h.ready else "Connecting...")
+        ttk.Label(side, text=text, style="Dim.TLabel", wraplength=340,
+                  foreground=WARN if trouble else DIM).pack(anchor="w", pady=(2, 4))
+        line = ttk.Frame(side)
+        line.pack(fill="x", pady=(0, 12))
+        if len(h.areas) > 1:
+            box = ttk.Combobox(line, state="readonly", values=[n for _, n in h.areas], width=20)
+            ids = [i for i, _ in h.areas]
+            box.current(ids.index(h.area["id"]) if h.area and h.area["id"] in ids else 0)
+            box.pack(side="left", padx=(0, 6))
+            box.bind("<<ComboboxSelected>>", lambda _e: h.connect_to({**h.conf, "area": ids[box.current()]}))
+        elif h.areas:
+            ttk.Label(line, text=f"Area: {h.areas[0][1]}", style="Dim.TLabel").pack(side="left", padx=(0, 6))
+        if not self.linking:
+            ttk.Button(line, text="Connect another bridge" if h.conf else "Connect a bridge",
+                       style="Small.TButton", takefocus=False, command=self.link_hue).pack(side="left")
+
+    def _apps_panel(self):
+        side, chosen = self.side, self.hub.store.close_apps
+        shown = [a for a in blocking.APPS if a in self.others or a in chosen]
+        if not shown:
+            return
+        ttk.Label(side, text="Other lighting apps", style="Head.TLabel").pack(anchor="w")
+        ttk.Label(side, text="These may fight over the same lights. Ticked ones are closed when you press Start.",
+                  style="Dim.TLabel", wraplength=340).pack(anchor="w", pady=(2, 4))
+        for app in shown:
+            self._tick(side, app in chosen, lambda on, a=app: self.tick_app(a, on),
+                       app + (" (running)" if app in self.others else "")).pack(anchor="w")
+            if blocking.APPS[app][1]:
+                ttk.Label(side, text=blocking.APPS[app][1].capitalize() + ".", style="Dim.TLabel", wraplength=320,
+                          foreground=WARN if app in chosen else DIM).pack(anchor="w", padx=(22, 0))
 
     # ---- preview ----
     def to_px(self, x, y):
-        return self.ox + self.k * (30 + x * (W - 60)), self.oy + self.k * (TOP + y * DEPTH)
-
-    def from_px(self, px, py):
-        bx, by = (px - self.ox) / self.k, (py - self.oy) / self.k
-        return (bx - 30) / (W - 60), (by - TOP) / DEPTH
+        return self.ox + self.k * x, self.oy + self.k * y
 
     def redraw_soon(self):
         if self._draw_job:
             self.after_cancel(self._draw_job)
-        self._draw_job = self.after(40, self._draw_devices)
+        self._draw_job = self.after(40, self._draw)
 
-    def _draw_devices(self):
-        """Draw everything at the drawing size, then scale it to fit the preview and center it."""
+    def searching(self):
+        return any(source.searching() for source in self.hub.sources)
+
+    def shown(self):
+        """The real devices; an example desk when there are none, so there is always something to see."""
+        return self.hub.scene if self.hub.scene.leds or self.searching() else self.example
+
+    def _draw(self):
+        """Draw every device where it stands, scaled so that everything fits."""
         self._draw_job = None
         c = self.canvas
+        self.drawn = self.hub.version
+        self.scene = scene = self.shown()
+        left, top, right, bottom = VIEW
+        for p in scene.places.values():
+            left, right = min(left, p.x - p.half_w - 1.5), max(right, p.x + p.half_w + 1.5)
+            top, bottom = min(top, p.y - p.half_d - 1.5), max(bottom, p.y + p.half_d + 2)
         cw, ch = max(c.winfo_width(), 100), max(c.winfo_height(), 60)
-        self.k = min(cw / W, ch / H)
-        self.ox, self.oy = (cw - W * self.k) / 2, (ch - H * self.k) / 2
-        k, ox, oy = self.k, self.ox, self.oy
+        self.k = k = min(cw / (right - left), ch / (bottom - top))
+        self.ox, self.oy = (cw - (right + left) * k) / 2, (ch - (bottom + top) * k) / 2
         c.delete("all")
-        font = ("Segoe UI", max(8, round(9 * k)))
+        font = ("Segoe UI", max(8, round(k * 0.26)))
+        self.items, self.boxes = [], {}
+        names = self.names([p.unit for p in scene.places.values()])
+        for number, (uid, p) in enumerate(scene.places.items()):
+            tag, unit = f"device{number}", p.unit
+            self.boxes[tag] = uid
+            edge = 0.6 if not unit.sparse else 0.15
+            hw, hd = max(p.half_w + edge, 0.75), max(p.half_d + edge, 1.25 if unit.sparse else 0.75)
+            x0, y0 = self.to_px(p.x - hw, p.y - hd)
+            x1, y1 = self.to_px(p.x + hw, p.y + hd)
+            c.create_rectangle(x0, y0, x1, y1, fill=CANVAS, outline="#3a3a48", dash=(4, 3), tags=tag)
+            gap = 2 * max(p.half_w, p.half_d) / max(1, len(p.leds) - 1)
+            r = max(0.1, gap * 0.48) if p.long and not unit.grid else 0.27
+            for light, led in zip(unit.lights, p.leds):
+                a, b = (light.w / 2, 0.37) if unit.grid else (0.4, 0.95) if unit.sparse else (r, r)
+                box = (*self.to_px(led.x - a, led.y - b), *self.to_px(led.x + a, led.y + b))
+                draw = c.create_rectangle if unit.grid or unit.sparse else c.create_oval
+                self.items.append(draw(*box, fill=OFF, outline="#33333f" if unit.grid else "", tags=tag))
+            name = names[uid] if len(names[uid]) < 26 else names[uid][:23] + "..."
+            if self.s.mode != "pulse" and scene.start is not scene.end:
+                name += " (start)" if p is scene.start else " (end)" if p is scene.end else ""
+            c.create_text((x0 + x1) / 2, y1 + 4, anchor="n", text=name, fill=DIM, font=font, tags=tag)
+            if scene is not self.example:
+                c.tag_bind(tag, "<ButtonPress-1>", lambda e, t=tag: self.drag_start(e, t))
+                c.tag_bind(tag, "<B1-Motion>", self.drag_move)
+                c.tag_bind(tag, "<ButtonRelease-1>", self.drag_end)
+                c.tag_bind(tag, "<Button-3>", lambda _e, t=tag: self.turn(t))
+                c.tag_bind(tag, "<Enter>", lambda _e: c.configure(cursor="fleur"))
+                c.tag_bind(tag, "<Leave>", lambda _e: c.configure(cursor="") if not self.dragging else None)
 
-        def base(x, y):
-            return 30 + x * (W - 60), TOP + y * DEPTH
-        keys = []
-        for led in self.keys:
-            if led.kind != "key":
-                keys.append(None)
-                continue
-            x, y = base(led.x, led.y)
-            half = KW * (2.9 if led.code == 0x2C else 0.43)
-            keys.append(c.create_rectangle(x - half, y - KW * 0.37, x + half, y + KW * 0.37,
-                                           fill=OFF, outline="#33333f"))
-        spots, self.centers = L.S.positions, {}
-        dash = dict(outline="#3a3a48", dash=(4, 3))
-
-        cx, cy = base(*spots["stand"])  # stand: ring of 8 lights + logo
-        c.create_oval(cx - 48, cy - 48, cx + 48, cy + 48, fill=CANVAS, tags="stand", **dash)
-        stand = []
-        for led in self.stand[:8]:
-            x, y = cx + 34 * math.cos(led.angle), cy + 34 * math.sin(led.angle)
-            stand.append(c.create_oval(x - 9, y - 9, x + 9, y + 9, fill=OFF, outline="", tags="stand"))
-        stand.append(c.create_rectangle(cx - 8, cy - 14, cx + 8, cy + 14, fill=OFF, outline="", tags="stand"))
-        c.create_text(cx, cy + 58, text="stand", fill=DIM, font=font, tags="stand")
-
-        mx, my = base(*spots["mouse"])  # mouse: logo, wheel, strip of 9 along its left side
-        c.create_rectangle(mx - 52, my - 62, mx + 40, my + 62, fill=CANVAS, tags="mouse", **dash)
-        c.create_oval(mx - 30, my - 55, mx + 30, my + 55, outline="#33333f", width=2, tags="mouse")
-        mouse = [c.create_oval(mx - 9, my + 18, mx + 9, my + 36, fill=OFF, outline="", tags="mouse"),
-                 c.create_rectangle(mx - 4, my - 45, mx + 4, my - 22, fill=OFF, outline="", tags="mouse")]
-        for i in range(9):
-            y = my - 44 + i * 11
-            mouse.append(c.create_oval(mx - 45, y - 5, mx - 35, y + 5, fill=OFF, outline="", tags="mouse"))
-        c.create_text(mx - 6, my + 72, text="mouse", fill=DIM, font=font, tags="mouse")
-
-        hue = []
-        for led in self.hue:
-            tag = "hue_" + led.code
-            hx, hy = base(*spots[tag])
-            c.create_rectangle(hx - 19, hy - 38, hx + 19, hy + 38, fill=CANVAS, tags=tag, **dash)
-            hue.append(c.create_rectangle(hx - 13, hy - 32, hx + 13, hy + 32, fill=OFF, outline="", tags=tag))
-            c.create_text(hx + 26, hy, anchor="w", text=f"Hue {led.code}", fill=DIM, font=font, tags=tag)
-
-        c.scale("all", 0, 0, k, k)
-        c.move("all", ox, oy)
-        for device in spots:
-            self.centers[device] = self.to_px(*spots[device])
-        self.items = stand + keys + mouse + hue
-        for tag in self.centers:
-            c.tag_bind(tag, "<ButtonPress-1>", lambda e, t=tag: self.drag_start(e, t))
-            c.tag_bind(tag, "<B1-Motion>", self.drag_move)
-            c.tag_bind(tag, "<ButtonRelease-1>", self.drag_end)
-            c.tag_bind(tag, "<Enter>", lambda _e: c.configure(cursor="fleur"))
-            c.tag_bind(tag, "<Leave>", lambda _e: c.configure(cursor="") if not self.dragging else None)
-
-    def drag_start(self, event, device):
-        cx, cy = self.centers[device]
-        self.dragging, self.grab = device, (event.x - cx, event.y - cy)
-        self.canvas.tag_raise(device)
+    def drag_start(self, event, tag):
+        p = self.hub.scene.places.get(self.boxes[tag])
+        if p:
+            self.dragging, self.grab = self.boxes[tag], (tag, event.x, event.y, p.x, p.y)
+            self.canvas.tag_raise(tag)
 
     def drag_move(self, event):
-        device = self.dragging
-        if not device:
+        place = self.dragging and self.hub.scene.places.get(self.dragging)
+        if not place:
             return
-        x, y = self.from_px(event.x - self.grab[0], event.y - self.grab[1])
-        L.S.positions[device] = spot = L.clamp_position(device, x, y)
-        px, py = self.to_px(*spot)
-        cx, cy = self.centers[device]
-        self.canvas.move(device, px - cx, py - cy)
-        self.centers[device] = (px, py)
+        tag, px, py, x, y = self.grab
+        x = min(60.0, max(-40.0, x + (event.x - px) / self.k))
+        y = min(30.0, max(-20.0, y + (event.y - py) / self.k))
+        self.canvas.move(tag, (x - place.x) * self.k, (y - place.y) * self.k)
+        self.hub.change(place.id, x=round(x, 3), y=round(y, 3))
 
     def drag_end(self, _event):
         if self.dragging:
             self.dragging = None
             self.canvas.configure(cursor="")
+            self._draw()
             self.save_soon()
 
+    def turn(self, tag):
+        uid = self.boxes[tag]
+        self.change(self.hub.change, uid, turn=(self.hub.store.environment["devices"][uid].get("turn", 0) + 1) % 4)
+
     def tick(self):
-        now = time.monotonic()
-        L.place(self.leds)
-        for led in self.hue:
-            led.spread = L.HUE_LIVE_SPREAD[L.S.mode]
-        colors = self.engine.show.render(self.engine.clock.at(now), self.leds)
-        ns, nk, nm = len(self.stand), len(self.keys), len(self.mouse)
-        for i, (item, color) in enumerate(zip(self.items, colors)):
-            if item is None:
-                continue
-            if i < ns or ns + nk <= i < ns + nk + nm:
-                rgb = L.to_led(color)
-            elif i < ns + nk:
-                rgb = L.to_led(color, L.S.keyboard_gamma)
-            else:
-                rgb = tuple(round(255 * v * L.S.hue_brightness) for v in color)
+        now, searching = time.monotonic(), self.searching()
+        if not searching:
+            self.hub.settle()
+        shown = self.shown()
+        if self.dragging and len(shown.leds) == len(self.items):
+            self.scene = shown  # the drawing moves along by itself
+        elif self.drawn != self.hub.version or shown is not self.scene:
+            self.dragging = None  # a device came or went
+            self._draw()
+        colors = E.render(self.scene, self.s, self.hub.clock.at(now), self.scene.leds)
+        for item, led, color in zip(self.items, self.scene.leds, colors):
+            unit = led.place.unit
+            rgb = tuple(round(255 * v * self.s.hue_brightness) for v in color) if unit.id.startswith("hue|") else \
+                E.to_led(color, self.s, unit.gamma)
             self.canvas.itemconfigure(item, fill=hex_of(rgb) if max(rgb) > 6 else OFF)
-        running = self.engine.running()
-        self.go.configure(text="Stop lights" if running else "Start lights",
-                          style="Stop.TButton" if running else "Go.TButton")
-        text = self.engine.status if running or self.engine.status.startswith("Error") else \
-            "Preview only: the lights are off."
-        if running and self.engine.fps:
-            text += f"  ({self.engine.fps:.0f} updates/s)"
-        self.status.configure(text=text, foreground="#ff6b6b" if text.startswith("Error") else DIM)
-        self.after(30, self.tick)
+        if not self.dragging:
+            self.list_devices()
+        self._say(searching)
+        self._tick_job = self.after(30, self.tick)
+
+    def _say(self, searching):
+        lit, scene = self.hub.lit, self.hub.scene
+        self.go.configure(text="Stop lights" if lit else "Closing other apps..." if self.starting else "Start lights",
+                          style="Stop.TButton" if lit else "Go.TButton")
+        count = len(scene.places)
+        if self.problem:
+            text, color = self.problem, BAD
+        elif lit:
+            speeds = [f"{x.name} {x.fps:.0f}/s" for x in self.hub.sources if x.controlling and x.fps]
+            text = f"Running on {count} device" + ("" if count == 1 else "s") + "." + \
+                (f" Updates: {', '.join(speeds)}." if speeds else "")
+            color = DIM
+        else:
+            text, color = "Preview only: the lights are off.", DIM
+        self.status.configure(text=text, foreground=color)
+        news = [f"{name} not found" for _, name in self.hub.missing()] if not searching else []
+        news += [source.message for source in self.hub.sources if source.message]
+        fresh = [d.get("name", "") for d in self.hub.store.environment["devices"].values() if d.get("new")]
+        if fresh and not searching:
+            news.append(f"New: {', '.join(fresh)} (see Devices)")
+        if searching:
+            news.insert(0, "Looking for your lights...")
+        elif not scene.leds:
+            news.insert(0, "Example desk, because no " + ("lights are ticked" if self.hub.units() else "lights were found"))
+        self.notice.configure(text="   |   ".join(news)[:180] or "Tip: drag a device to where it is on your desk; "
+                              "right-click turns it.", foreground=WARN if news and not searching else DIM)
 
     # ---- actions ----
     def save_soon(self):
@@ -467,116 +675,271 @@ class Studio(tk.Tk):
 
     def _save_now(self):
         self._save_job = None
-        L.S.save()
+        self.hub.save()
+
+    def change(self, action, *args, **values):
+        action(*args, **values)
+        self.save_soon()
 
     def set_value(self, name, value):
-        setattr(L.S, name, value)
+        setattr(self.s, name, value)
         self.save_soon()
 
     def set_choice(self, name, value):
-        setattr(L.S, name, value)
-        if name in ("palette", "color_mode"):
-            self.refresh_colors()
+        setattr(self.s, name, value)
+        self.refresh_colors()
         self.save_soon()
-
-    def device_changed(self, name):
-        setattr(L.S, name, self.vars[name].get())
-        self.label_device(name)
-        self.save_soon()
-
-    def label_device(self, name):
-        button, text = self.device_buttons[name]
-        button.configure(text=f"{text}: {'on' if self.vars[name].get() else 'off'}")
 
     def refresh_colors(self):
         """Show own colors only for the 'custom' palette, and drift sliders only for smooth drift."""
-        self.color_about.configure(text=COLOR_ABOUT[L.S.color_mode])
-        if L.S.palette == "custom":
+        self.color_about.configure(text=COLOR_ABOUT[self.s.color_mode])
+        if self.s.palette == "custom":
             self.custom_row.grid()
             self._draw_swatches()
         else:
             self.custom_row.grid_remove()
-        if L.S.color_mode == "drift":
-            self.drift_rows.grid()
-        else:
-            self.drift_rows.grid_remove()
+        (self.drift_rows.grid if self.s.color_mode == "drift" else self.drift_rows.grid_remove)()
 
     def mode_changed(self):
-        L.S.mode = self.mode_var.get()
-        self.engine.clock.restart()
+        self.s.mode = self.mode_var.get()
+        self.hub.clock.restart()
         self._build_mode_panel()
+        self._draw()
+        self.save_soon()
+
+    def in_background(self, work, done):
+        """Run something slow without freezing the window; `done` gets its answer, or the error."""
+        box = []
+
+        def run():
+            try:
+                box.append(work())
+            except Exception as error:  # noqa: BLE001 - handed over instead of lost
+                box.append(error)
+
+        def check():
+            if box:
+                done(box[0])
+            else:
+                self.after(100, check)
+        threading.Thread(target=run, daemon=True).start()
+        check()
+
+    def look_for_apps(self, again=True):
+        def done(found):
+            if isinstance(found, list):
+                self.others = found
+            if again:
+                self.after(15000, self.look_for_apps)
+        self.in_background(list if self.demo else blocking.running, done)
+
+    def tick_app(self, app, on):
+        apps = self.hub.store.close_apps
+        if on and app not in apps:
+            apps.append(app)
+        elif not on and app in apps:
+            apps.remove(app)
+        self.listed = None
         self.save_soon()
 
     def toggle(self):
-        if self.engine.running():
-            self.status.configure(text="Stopping...")
-            self.update_idletasks()
-            self.engine.stop()
-        else:
-            self.engine.status = "Starting..."
-            close_competitors()
-            self.engine.start()
+        self.problem = ""
+        if self.hub.lit:
+            self.hub.stop()
+            return
+        if self.starting:
+            return
+        if not self.hub.claim():
+            self.problem = IN_USE
+            return
+        self.starting = True
+        chosen = [] if self.demo else list(self.hub.store.close_apps)
 
+        def done(left):
+            self.starting = False
+            self.hub.start()
+            if isinstance(left, list) and left:
+                self.problem = f"{' and '.join(left)} would not close, so some lights may flicker."
+        self.in_background(lambda: blocking.close([a for a in blocking.running() if a in chosen]) if chosen else [], done)
+
+    def identify(self, uid):
+        if not self.hub.blink(uid):
+            messagebox.showinfo("Identify", IN_USE, parent=self)
+
+    def strip_length(self, unit):
+        source = next((x for x in self.hub.sources if any(u.id == unit.id for u in x.units)), None)
+        count = simpledialog.askinteger("Number of LEDs", "How many LEDs does this strip have?\n\nIt blinks afterwards: "
+                                        "if the end stays dark, enter a higher number.", parent=self,
+                                        initialvalue=len(unit.lights) or None, minvalue=1, maxvalue=unit.resizable)
+        if count and source:
+            self.change(self.hub.change, unit.id, count=count, on=True, new=False)
+            getattr(source, "refresh_sizes", source.look_now)()
+            self.after(1000, lambda: self.hub.blink(unit.id, 6))
+
+    def search_again(self):
+        for source in self.hub.sources:
+            getattr(source, "search_again", source.look_now)()
+        self.look_for_apps(again=False)
+
+    def rearrange(self):
+        if messagebox.askyesno("Guess places again", "Put every device back at a guessed place?", parent=self):
+            self.change(self.hub.rearrange)
+
+    def link_hue(self):
+        h, stop = self.hue_source(), threading.Event()
+        self.linking = "Looking for a bridge on your network..."
+
+        def found(bridges):
+            if isinstance(bridges, list) and bridges:
+                press(bridges)
+                return
+            self.linking = None
+            address = simpledialog.askstring("Hue bridge", "No bridge found by itself. Enter its address\n"
+                                             "(Hue app: Settings > Bridges > i), or press Cancel.", parent=self)
+            if address:
+                self.linking = "Trying that address..."
+                self.in_background(lambda: [b for b in [hue.about(address.strip())] if b], press)
+
+        def press(bridges):
+            if not isinstance(bridges, list) or not bridges:
+                self.linking = None
+                messagebox.showinfo("Hue bridge", "There is no Hue bridge at that address.", parent=self)
+                return
+            bridge = bridges[0]
+            if len(bridges) > 1:
+                bridge = next((b for b in bridges if messagebox.askyesno(
+                    "Hue bridge", f"Connect {b['name']} ({b['address']})?", parent=self)), None)
+            if not bridge:
+                self.linking = None
+                return
+            self.linking = f"Press the round button on {bridge['name']} now (you have 45 seconds)."
+            self.in_background(lambda: hue.press_button(bridge, stop), linked)
+
+        def linked(conf):
+            self.linking = None
+            if isinstance(conf, dict):
+                h.connect_to(conf)
+            else:
+                messagebox.showinfo("Hue bridge", "The button was not pressed in time. Try again when you are ready.",
+                                    parent=self)
+        self.in_background(hue.discover, found)
+
+    # ---- environments ----
+    def list_envs(self):
+        self.env_box.configure(values=list(self.hub.store.environments))
+        self.env_var.set(self.hub.store.current)
+
+    def _changed_env(self):
+        self.list_envs()
+        self.show_settings()
+        for source in self.hub.sources:
+            getattr(source, "refresh_sizes", source.wake)()
+
+    def switch(self, name):
+        self.hub.switch(name)
+        self.hub.save()
+        self._changed_env()
+
+    def ask_name(self, title, text, value=""):
+        name = (simpledialog.askstring(title, text, initialvalue=value, parent=self) or "").strip()[:40]
+        if name and name in self.hub.store.environments:
+            if name != value:
+                messagebox.showinfo(title, "There already is an environment with that name.", parent=self)
+            return None
+        return name or None
+
+    def new_env(self):
+        name = self.ask_name("New environment", "Name (it starts as a copy of this one):")
+        if name:
+            self.hub.add(name)
+            self.hub.save()
+            self._changed_env()
+
+    def rename_env(self):
+        name = self.ask_name("Rename", "New name:", self.hub.store.current)
+        if name:
+            self.hub.rename(name)
+            self.list_envs()
+
+    def delete_env(self):
+        if len(self.hub.store.environments) < 2:
+            messagebox.showinfo("Delete", "This is your only environment.", parent=self)
+        elif messagebox.askyesno("Delete", f"Delete the environment \"{self.hub.store.current}\"?", parent=self):
+            self.hub.remove()
+            self._changed_env()
+
+    # ---- own colors ----
     def _draw_swatches(self):
         for child in self.swatches.winfo_children():
             child.destroy()
-        for i, color in enumerate(L.S.custom_colors):
+        for i, color in enumerate(self.s.custom_colors):
             swatch = tk.Label(self.swatches, bg=color, width=3, height=1, relief="flat", cursor="hand2")
             swatch.pack(side="left", padx=(0, 4))
             swatch.bind("<Button-1>", lambda _e, i=i: self.edit_color(i))
 
     def edit_color(self, i):
-        chosen = colorchooser.askcolor(L.S.custom_colors[i], title="Choose a color", parent=self)[1]
+        chosen = colorchooser.askcolor(self.s.custom_colors[i], title="Choose a color", parent=self)[1]
         if chosen:
-            L.S.custom_colors[i] = chosen
+            self.s.custom_colors[i] = chosen
             self._draw_swatches()
             self.save_soon()
 
     def add_color(self):
         chosen = colorchooser.askcolor("#ffffff", title="Add a color", parent=self)[1]
         if chosen:
-            L.S.custom_colors.append(chosen)
+            self.s.custom_colors.append(chosen)
             self._draw_swatches()
             self.save_soon()
 
     def remove_color(self):
-        if len(L.S.custom_colors) > 1:
-            L.S.custom_colors.pop()
+        if len(self.s.custom_colors) > 1:
+            self.s.custom_colors.pop()
             self._draw_swatches()
             self.save_soon()
 
-    def reset_positions(self):
-        L.S.reset_positions()
-        self._draw_devices()
-        self.save_soon()
-
     def reset(self):
-        if not messagebox.askyesno("Reset everything",
-                                   "Put every setting and device position back to its default?", parent=self):
-            return
-        L.S.reset()
-        self.mode_var.set(L.S.mode)
-        self.palette_var.set(L.S.palette)
-        self.color_mode_var.set(L.S.color_mode)
-        for name in ("keyboard", "hue"):
-            self.vars[name].set(getattr(L.S, name))
-            self.label_device(name)
-        for name, slider in self.sliders.items():
-            slider.set(getattr(L.S, name))
-        self.refresh_colors()
-        self._draw_devices()
-        self.mode_changed()
+        if messagebox.askyesno("Reset", "Put the effects, colors and brightness of this environment back to their "
+                               "defaults? Your devices stay where they are.", parent=self):
+            self.s.reset()
+            self.show_settings()
+            self.save_soon()
 
     def quit_app(self):
-        if self.engine.running():
-            self.status.configure(text="Giving the lights back...")
-            self.update_idletasks()
-            self.engine.stop()
+        self.status.configure(text="Giving the lights back...")
+        self.update_idletasks()
         if self._save_job:
             self.after_cancel(self._save_job)
-        L.S.save()
+        self.after_cancel(self._tick_job)
+        self.hub.save()
+        self.hub.close()
         self.destroy()
+
+    def back_to_4(self):
+        """Close this version and open the one before it; both keep their own settings."""
+        old = version_4()
+        self.quit_app()
+        subprocess.Popen([sys.executable, str(old)], cwd=old.parent)
+
+
+def version_4():
+    """Version 4's window, if this copy lives inside its folder (versions/v5)."""
+    file = paths.HERE.parents[1] / "light_studio.py"
+    return file if file.exists() and (file.parent / "light_show.py").exists() else None
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--demo", choices=list(sim.SETUPS), help="simulated devices instead of real ones")
+    options = parser.parse_args()
+    if options.demo:
+        file = Path(tempfile.mkdtemp(prefix="light-studio-demo-")) / "studio.json"
+        hub = Hub(Store(file, old=lambda: None), [lambda h: sim.Sim(h, options.demo, delay=0.3)], exclusive=False)
+        Studio(hub, options.demo).mainloop()
+        return
+    from apex import Apex
+    from orgb import OpenRGB
+    Studio(Hub(Store(), [OpenRGB, Apex, hue.Hue])).mainloop()
 
 
 if __name__ == "__main__":
-    Studio().mainloop()
+    main()

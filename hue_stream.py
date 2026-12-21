@@ -1,23 +1,17 @@
-"""Real-time Hue streaming (the channel Hue Sync uses), with only Python and Windows.
+"""The encrypted line to a Hue bridge (the channel Hue Sync uses), with only Python and Windows.
 
 The bridge takes color updates over DTLS 1.2 with a pre-shared key
 (TLS_PSK_WITH_AES_128_GCM_SHA256). Python has no DTLS, so this file does the handshake itself;
 AES-GCM comes from Windows (bcrypt.dll), the rest from hashlib/hmac.
-
-    python hue_stream.py      connect, fade both bars red > green > blue for 6 s, disconnect
 """
 import ctypes as C
 import hashlib
 import hmac
-import json
 import os
 import socket
 import struct
 import time
-import urllib.request
-from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
 PORT = 2100
 VERSION = b"\xfe\xfd"  # DTLS 1.2
 SUITE = 0x00A8         # TLS_PSK_WITH_AES_128_GCM_SHA256
@@ -225,68 +219,3 @@ class Dtls:
         except OSError:
             pass
         self.sock.close()
-
-
-# ---- Hue side ------------------------------------------------------------------------
-def config():
-    return json.loads((HERE / "hue.json").read_text(encoding="utf-8"))
-
-
-def set_streaming(conf, on):
-    """Claim (or release) the entertainment area for streaming."""
-    url = f"http://{conf['bridge']}/api/{conf['key']}/groups/{conf.get('area', '200')}"
-    body = json.dumps({"stream": {"active": on}}).encode()
-    reply = json.loads(urllib.request.urlopen(urllib.request.Request(url, body, method="PUT"), timeout=3).read())
-    errors = [item["error"]["description"] for item in reply if "error" in item]
-    if errors:
-        raise ConnectionError(errors[0])
-
-
-def frame(lights):
-    """lights: (light id, (r, g, b) from 0 to 1). Version 1 stream message, RGB."""
-    out = b"HueStream" + bytes([1, 0, 0, 0, 0, 0, 0])
-    for light, color in lights:
-        out += bytes([0]) + struct.pack(">HHHH", light, *(round(65535 * min(1.0, max(0.0, v))) for v in color))
-    return out
-
-
-def connect(conf):
-    """Claim the area and open the encrypted link. Release it again with disconnect()."""
-    set_streaming(conf, True)
-    for attempt in range(3):  # the bridge sometimes needs a moment after the area is claimed
-        try:
-            return Dtls(conf["bridge"], conf["key"].encode(), bytes.fromhex(conf["clientkey"]))
-        except (OSError, ConnectionError):
-            if attempt == 2:
-                set_streaming(conf, False)
-                raise
-            time.sleep(0.5)
-
-
-def disconnect(conf, link):
-    link.close()
-    try:
-        set_streaming(conf, False)
-    except (OSError, ConnectionError):
-        pass
-
-
-if __name__ == "__main__":
-    conf = config()
-    ids = [int(conf[side]) for side in ("left", "right")]
-    started = time.monotonic()
-    link = connect(conf)
-    print(f"Connected in {(time.monotonic() - started) * 1000:.0f} ms. Fading red > green > blue...", flush=True)
-    sent, start = 0, time.monotonic()
-    try:
-        while (t := time.monotonic() - start) < 6:
-            phase = t / 2
-            k, f = int(phase) % 3, phase - int(phase)
-            color = [0.0, 0.0, 0.0]
-            color[k], color[(k + 1) % 3] = 1 - f, f
-            link.send(frame([(ids[0], color), (ids[1], color[::-1])]))
-            sent += 1
-            time.sleep(0.02)
-    finally:
-        disconnect(conf, link)
-    print(f"Sent {sent} updates in 6 s ({sent / 6:.0f} per second). Released the bars.")

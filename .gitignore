@@ -17,3 +17,6 @@ openrgb-config/
 
 __pycache__/
 *.pyc
+
+# Version 5: your saved environments, Hue keys and OpenRGB settings
+data/
