@@ -62,7 +62,6 @@ CHOICES = {
     "mode": ("shot", MODE_NAMES),
     "palette": ("plasma", [*PALETTES, "custom"]),
     "color_mode": ("drift", ["drift", "alternate"]),
-    "pulse_style": ("ring", ["ring", "filled"]),
 }
 
 
@@ -408,9 +407,7 @@ class Pulse:
                 g = math.exp(-since / PULSE_GLOW) * handover
             elif d >= back:
                 g = 1.0
-            elif S.pulse_style == "ring":
-                g = math.exp(-((back - d) / PULSE_EDGE) ** 2)
-            else:  # filled: the area behind the ring keeps glowing and fades
+            else:  # the area behind the ring keeps glowing and fades
                 g = math.exp(-(back - d) / (thick * 3))
             if g > 0.002:
                 for i in range(3):

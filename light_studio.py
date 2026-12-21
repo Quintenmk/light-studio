@@ -179,8 +179,7 @@ class Studio(tk.Tk):
         style.configure("Dim.TLabel", background=PANEL, foreground=DIM, font=("Segoe UI", 9))
         style.configure("Tip.TLabel", background=BG, foreground=DIM, font=("Segoe UI", 9))
         style.configure("Head.TLabel", background=PANEL, foreground=FG, font=("Segoe UI Semibold", 12))
-        style.configure("Sub.TLabel", background=PANEL, foreground=DIM, font=("Segoe UI Semibold", 9))
-        # segmented buttons: mode, devices, color style, ring style
+        # segmented buttons: mode, devices, color style
         style.configure("Seg.Toolbutton", background=CARD, foreground=DIM, padding=(10, 7), anchor="center",
                         font=("Segoe UI Semibold", 10), focuscolor=CARD)
         style.map("Seg.Toolbutton", background=[("selected", ACCENT), ("active", OFF)],
@@ -327,11 +326,6 @@ class Studio(tk.Tk):
         for name, spec in L.SPECS.items():
             if spec[5] == TAB_OF_MODE[mode]:
                 self.add_slider(panel, name)
-        if mode == "pulse":
-            ttk.Label(panel, text="Style", style="Sub.TLabel").pack(anchor="w", pady=(8, 2))
-            self.vars["pulse_style"] = var = tk.StringVar(value=L.S.pulse_style)
-            self.segmented(panel, var, [("ring", "Ring (ripple)"), ("filled", "Filled (blast)")],
-                           lambda: self.set_choice("pulse_style", var.get())).pack(fill="x")
 
     def add_slider(self, parent, name):
         slider = Slider(parent, name, self.set_value)
