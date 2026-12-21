@@ -45,9 +45,9 @@ SPECS = {
     "color_drift": (0.015, 0.0, 0.2, 0.005, "Smooth colors: how fast they drift", "Colors"),
     "tail_shift": (0.04, 0.0, 0.3, 0.01, "Smooth colors: tail color shift", "Colors"),
     "charge": (0.8, 0.2, 7.8, 0.2, "Charge-up time (s)", "Shot"),
-    "shot_speed": (25, 5, 100, 1, "Bullet speed (keys per second, average)", "Shot"),
+    "shot_speed": (25, 5, 100, 1, "Bullet speed at launch (keys per second)", "Shot"),
     "after": (1.4, 0.2, 4.0, 0.1, "Pause after the hit (s)", "Shot"),
-    "curve": (1.0, 1.0, 2.5, 0.05, "Acceleration (1 = steady, higher = speeds up)", "Shot"),
+    "curve": (1.0, 1.0, 2.5, 0.05, "Acceleration (1 = steady, 2 = twice as fast at the mouse)", "Shot"),
     "tail_keys": (7, 1, 25, 1, "Tail length (keys)", "Shot"),
     "shot_rows": (3.0, 1.0, 6.0, 0.5, "Width (key rows lit)", "Shot"),
     "surge_time": (2.5, 0.6, 5.0, 0.1, "Time per pass (s)", "Surge"),
@@ -168,8 +168,9 @@ def hit_x():
 
 
 def shot_flight():
-    """Seconds a bullet takes from the stand to the mouse."""
-    return (S.positions["mouse"][0] - stand_x()) / KEY_W / S.shot_speed
+    """Seconds a bullet takes from the stand to the mouse. It leaves at shot_speed, so it is always
+    released together with the stand, and speeds up evenly to `curve` times that at the mouse."""
+    return (S.positions["mouse"][0] - stand_x()) / KEY_W / (S.shot_speed * (1 + S.curve) / 2)
 
 
 WHITE = (1.0, 1.0, 1.0)
@@ -452,7 +453,8 @@ def one_shot(now, k, start, pal, out):
 
     # The bullet. Past the mouse the head only moves on so its tail runs into the mouse; `end` keeps it dark there
     s = fired / flight
-    head = origin + (end - origin) * (s ** curve if s < 1 else 1 + curve * (s - 1))
+    head = origin + (end - origin) * (
+        (2 * s + (curve - 1) * s * s) / (curve + 1) if s < 1 else 1 + 2 * curve / (curve + 1) * (s - 1))
     # half the lit rows either side of the middle reach half brightness; other rows stay nearly dark
     width = S.shot_rows / 2 * KEY_H / 0.83
     out.append(Comet(head, lane, S.tail_keys * KEY_W / TAIL_FOLDS, 0.03, width, c, c2, 1.3, 0.3,
