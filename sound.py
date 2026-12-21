@@ -1,7 +1,8 @@
-"""Finds the beat in whatever this PC plays, by listening along with its sound output (WASAPI loopback).
+"""Measures how loud each pitch is in whatever this PC plays, from bass to treble (WASAPI loopback).
 
-It never touches the microphone, and it only keeps a few numbers: how loud it is, and when the last beats were.
+It never touches the microphone, and it only keeps a moment of sound and a few numbers.
 """
+import cmath
 import ctypes as C
 import math
 import struct
@@ -18,80 +19,80 @@ LOOPBACK, SILENT, FLOAT, WHOLE = 0x20000, 2, 3, 1
 
 
 class Ears:
-    """Give it sound as it comes in; it keeps the beats and how loud it is, whatever the volume is set to."""
-    BASS = 140       # a beat is a sudden rise below this many Hz
-    STEP = 0.01      # it judges this many seconds at a time, looking at three of them together:
-    #                  a deep note takes that long to go up and down once
-    REST = 0.17      # two beats are at least this far apart
-    FLOOR = 0.0002   # anything softer counts as silence
+    """Give it sound as it comes in; `levels` says how strong each band is now (0 to 1), lowest first."""
+    BANDS, LOW, HIGH = 20, 45, 7500  # Hz
+    SIZE = 1024      # samples it looks at together: about 64 ms
+    STEP = 1 / 30    # seconds between two looks
+    FLOOR = -75.0    # dB; anything softer counts as silence
 
     def __init__(self, rate=48000, channels=2):
-        self.beats, self.bass, self.loud, self.sense = (), 0.0, 0.0, 0.5
-        self.count, self.last, self.hit = 0, -9.0, 0.0  # the last beat, and how loud it was
-        self.steps, self.energy = (0.0,) * 7, 0.0
-        self.usual = 0.0  # the usual bass over the last second
-        self.top_bass = self.top_loud = self.FLOOR  # the loudest of the last seconds: that counts as full
+        self.fall = 0.3  # seconds a full bar takes to drop
+        self.levels, self.tops, self.lows = ([v] * self.BANDS for v in (0.0, self.FLOOR, self.FLOOR))
+        self.top = self.FLOOR
+        self.window = [0.5 - 0.5 * math.cos(2 * math.pi * i / self.SIZE) for i in range(self.SIZE)]
         self.tune(rate, channels)
 
     def tune(self, rate, channels):
-        """How the sound comes in. Averaging neighbors to about 6000 per second is plenty for bass."""
-        group = max(1, round(rate / 6000))
+        """How the sound comes in. Averaging neighbors to about 16000 per second leaves everything up to 8000 Hz."""
+        group = max(1, round(rate / 16000))
         self.chunk, self.rate, self.rest = group * channels, rate / group, array("f")
-        self.size = max(1, round(self.rate * self.STEP))
-        turn = 2 * math.pi * self.BASS / self.rate  # a standard second-order low-pass filter
-        alpha, cos = math.sin(turn) / math.sqrt(2), math.cos(turn)
-        self.b, self.a1, self.a2 = (1 - cos) / 2 / (1 + alpha), -2 * cos / (1 + alpha), (1 - alpha) / (1 + alpha)
-        self.x1 = self.x2 = self.y1 = self.y2 = 0.0
-        self.sum_bass = self.sum_all = 0.0
-        self.seen = 0
+        self.sound, self.fresh = [0.0] * self.SIZE, 0
+        ratio = (self.HIGH / self.LOW) ** (1 / self.BANDS)
+        self.edges = [min(self.SIZE / 2 - 1, self.LOW * ratio ** i * self.SIZE / self.rate) for i in range(self.BANDS + 1)]
 
     def hears(self):
-        """Did anything play in the last half minute?"""
-        return self.top_loud > self.FLOOR
+        """Did anything play in the last seconds?"""
+        return self.top > self.FLOOR
 
-    def hear(self, samples, now):
-        """samples: an array of floats, all channels in turn; the last of them was played at `now`."""
-        if self.rest:
-            samples = self.rest + samples
-        chunk, whole = self.chunk, len(samples) // self.chunk * self.chunk
+    def hear(self, samples):
+        """samples: an array of floats, all channels in turn."""
+        samples = self.rest + samples
+        whole, step = len(samples) // self.chunk * self.chunk, max(1, round(self.rate * self.STEP))
         self.rest = samples[whole:]
-        left = whole // chunk
-        b, a1, a2, x1, x2, y1, y2 = self.b, self.a1, self.a2, self.x1, self.x2, self.y1, self.y2
-        for i in range(0, whole, chunk):
-            x = sum(samples[i:i + chunk]) / chunk
-            y = b * (x + 2 * x1 + x2) - a1 * y1 - a2 * y2
-            x2, x1, y2, y1 = x1, x, y1, y
-            self.sum_bass += y * y
-            self.sum_all += x * x
-            self.seen += 1
-            left -= 1
-            if self.seen >= self.size:
-                self._judge(self.sum_bass / self.seen, self.sum_all / self.seen, now - left / self.rate)
-                self.sum_bass = self.sum_all = 0.0
-                self.seen = 0
-        self.x1, self.x2, self.y1, self.y2 = x1, x2, y1, y2
+        mono = [sum(v) / self.chunk for v in zip(*(samples[i:whole:self.chunk] for i in range(self.chunk)))]
+        at = 0
+        while at < len(mono):
+            part = mono[at:at + step - self.fresh]
+            at += len(part)
+            self.fresh += len(part)
+            self.sound = self.sound[len(part):] + part
+            if self.fresh >= step:
+                self.fresh = 0
+                self._look(step / self.rate)
 
-    def _judge(self, bass, loud, at):
-        """bass and loud: the energy in this step."""
-        self.steps = (bass, *self.steps[:6])
-        bass, before = math.sqrt(sum(self.steps[:3]) / 3), math.sqrt(sum(self.steps[4:7]) / 3)
-        self.energy += (loud - self.energy) * 0.25
-        loud = math.sqrt(self.energy)
-        self.top_bass = max(bass, self.top_bass * 0.998, self.FLOOR)  # halves in about 3.5 seconds
-        self.top_loud = max(loud, self.top_loud * 0.998, self.FLOOR)
-        level, since = bass / self.top_bass, at - self.last
-        self.bass = max(level, self.bass * 0.95)
-        self.loud += (loud / self.top_loud - self.loud) * 0.06
-        # A beat rises suddenly, stands out from the usual bass, is more than noise, and isn't an echo of the
-        # beat before it: right after a loud beat only an equally loud one counts, and less is needed after that
-        echo = self.hit * math.exp(-since / (0.9 - 0.6 * self.sense))
-        if since > self.REST and level > 0.25 and bass > 1.3 * before and bass > max(1.25 * self.usual, echo, 0.3 * loud):
-            self.beats = ((at, level, self.count), *self.beats[:7])
-            self.count, self.last, self.hit = self.count + 1, at, bass
-        elif self.beats and since < 0.08 and bass > self.hit:  # it was still getting louder
-            self.hit = bass
-            self.beats = ((self.last, level, self.beats[0][2]), *self.beats[1:])
-        self.usual += (bass - self.usual) * 0.012
+    def _look(self, passed):
+        spectrum = fft([v * w for v, w in zip(self.sound, self.window)])
+        sums = [0.0]
+        for v in spectrum[:self.SIZE // 2]:
+            sums.append(sums[-1] + v.real * v.real + v.imag * v.imag)
+
+        def upto(edge):  # the energy below this place in the spectrum, also in between two of its lines
+            i = int(edge + 0.5)
+            return sums[i] + (sums[i + 1] - sums[i]) * (edge + 0.5 - i)
+        scale = 16 / 3 / self.SIZE ** 2  # makes a full-scale tone about 0 dB
+        loud = [10 * math.log10(max(1e-12, (upto(b) - upto(a)) * scale)) for a, b in zip(self.edges, self.edges[1:])]
+        self.top = max(self.FLOOR, *loud, self.top - 6 * passed)
+        for i, now in enumerate(loud):
+            # Every band is measured against its own loudest and softest moments of the last seconds: treble is
+            # always much softer than bass, and a loud, squashed song would otherwise keep every bar at the top
+            self.tops[i] = max(now, self.tops[i] - 4 * passed)
+            full = max(self.tops[i], self.top - 35)
+            self.lows[i] = min(full - 12, max(full - 30, min(now, self.lows[i] + 6 * passed)))
+            level = 0.0 if now <= self.FLOOR else min(1.0, max(0.0, (now - self.lows[i]) / (full - self.lows[i])))
+            was = self.levels[i]
+            self.levels[i] = was + (level - was) * 0.75 if level > was else max(level, was - passed / self.fall)
+
+
+def fft(x):
+    """The frequencies in these samples; their number has to be a power of two."""
+    n = len(x)
+    if n == 2:
+        return [x[0] + x[1], x[0] - x[1]]
+    even, odd = fft(x[::2]), [a * b for a, b in zip(TURNS[n], fft(x[1::2]))]
+    return [a + b for a, b in zip(even, odd)] + [a - b for a, b in zip(even, odd)]
+
+
+TURNS = {n: [cmath.exp(-2j * math.pi * k / n) for k in range(n // 2)] for n in (2 ** p for p in range(2, 11))}
 
 
 class Sound(Reader):
@@ -154,11 +155,11 @@ class Sound(Reader):
                 raw = bytes(frames.value * width) if flags.value & SILENT else C.string_at(data.value, frames.value * width)
                 need(call(capture, 4, [C.c_uint32], frames.value), "listening along")
                 samples = array("f" if bits == 32 else "h", raw)
-                self.ears.hear(samples if bits == 32 else array("f", (v / 32768 for v in samples)), now)
+                self.ears.hear(samples if bits == 32 else array("f", (v / 32768 for v in samples)))
                 self.message, heard = "", now
                 continue
             if now - heard > 0.05:  # nothing plays: Windows then sends nothing at all
-                self.ears.hear(array("f", bytes(4 * channels * int(rate * min(0.5, now - heard)))), now)
+                self.ears.hear(array("f", bytes(4 * channels * int(rate * min(0.5, now - heard)))))
                 self.message, heard = "", now
             if now - checked > 2:  # another output was chosen, like a headset: follow it
                 checked = now

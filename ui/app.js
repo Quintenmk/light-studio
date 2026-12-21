@@ -4,7 +4,7 @@
 const KEY = new URLSearchParams(location.search).get("key"), PAGE = Math.random().toString(36).slice(2);
 const $ = id => document.getElementById(id);
 const MODES = { shot: ["Shot", "Fires across the desk"], surge: ["Surge", "A wave from side to side"], pulse: ["Pulse", "A ring from the middle"],
-  music: ["Music", "Rings on the beat"], screen: ["Screen", "The colors on your screen"] };
+  music: ["Music", "Bars that follow the sound"], screen: ["Screen", "The colors on your screen"] };
 const FOLLOWS = { music: "Follows the sound this PC plays. Nothing is recorded or sent.", screen: "Follows your main screen. Nothing is recorded or sent." };
 const pct = v => Math.round(v * 100) + "%", sec = v => v.toFixed(1) + " s", num = n => v => v.toFixed(n);
 const SLIDERS = {
@@ -12,14 +12,14 @@ const SLIDERS = {
   curve: ["Acceleration", num(2)], tail_keys: ["Tail length", v => v + (v === 1 ? " key" : " keys")], shot_rows: ["Width", v => v + " rows"],
   surge_speed: ["Speed", v => v + " keys/s"], surge_curve: ["Acceleration", num(2)], surge_gap: ["Time between passes", v => v.toFixed(2) + " s"],
   pulse_step: ["Ring speed", v => (1 / v).toFixed(1) + " keys/s", true], pulse_interval: ["Time between pulses", sec], pulse_thickness: ["Ring thickness", v => v.toFixed(1) + " keys"],
-  music_sense: ["Sensitivity", pct], music_speed: ["Ring speed", v => v + " keys/s"], music_hold: ["Afterglow", v => v.toFixed(2) + " s"],
+  music_height: ["Height", pct], music_fall: ["Fall time", v => v.toFixed(2) + " s"], music_width: ["Bar width", v => v + (v === 1 ? " key" : " keys")],
   screen_calm: ["Smoothness", v => v ? v.toFixed(2) + " s" : "Off"], screen_boost: ["Color strength", pct],
   color_drift: ["Drift speed", num(3)], tail_shift: ["Tail color shift", num(2)], brightness: ["Brightness", pct], hue_brightness: ["Hue brightness", pct],
 };
 const KIND = { "led strip": "LED strip", "drive": "Drive", "other": "Something else", "memory": "Memory (RAM)" };
 const kindName = k => KIND[k] || k[0].toUpperCase() + k.slice(1);
 const TOUR = [
-  ["Put everything in its place", "Drag each device to where it stands on your desk, or click it and use the arrow keys. Need to rotate one? Click it, then Turn."],
+  ["Put everything in its place", "Drag each device to where it stands on your desk. It clicks onto the grid, and a line shows when it is level with another one. Need to rotate it? Click it, then Turn."],
   ["Check who is who", "Click a device and press Blink. The real one flashes, so you know it is the right one."],
   ["Pick an effect", "Choose one below and play with the sliders. The preview shows it right away."],
   ["Turn on the lights", "Press Start lights. You can keep changing everything while they run."],
@@ -193,7 +193,6 @@ function effectsPanel() {
       el("div", { class: tour === 2 ? "hint" : "" }, Object.entries(MODES).map(([m, [name, about]]) =>
         el("button", { type: "button", class: "mode", "aria-pressed": s.mode === m, onclick: () => set("mode", m) }, el("b", {}, name), el("span", {}, about)))),
       el("div", { "data-scroll": "" }, el("div", { class: "sliders" }, names.map(slider)), FOLLOWS[s.mode] && el("div", { class: "follows" },
-        s.mode === "music" && el("div", { id: "hear", class: "hear", title: "What it hears" }, el("i"), el("b")),
         S.live && el("p", { class: "warn" }, S.live), el("p", { class: "dim" }, FOLLOWS[s.mode]))),
       s.mode === "screen" ? el("div", { "data-scroll": "" }, el("div", { class: "stack" }, el("h3", {}, "Colors"), el("p", { class: "dim" }, "They come from your screen."), levels(), resetLink())) :
       el("div", { "data-scroll": "" }, el("h3", {}, "Colors"),
@@ -214,13 +213,6 @@ function effectsPanel() {
 const levels = () => [slider("brightness"), S.devices.some(d => d.hue) && slider("hue_brightness")];
 const resetLink = () => el("p", {}, button("Reset effects", async () => {
   if (await ask({ title: "Reset effects and colors?", text: "Your devices stay where they are.", ok: "Reset" })) { await act("reset"); $("panel").dataset.key = ""; } }, "link"));
-let beat = "";
-function hear(level, count) { // the bar shows the bass, the dot every beat it finds
-  const bar = $("hear"); if (!bar) return;
-  bar.style.setProperty("--level", parseInt(level, 16) / 255);
-  if (count !== beat) { beat = count; const dot = bar.querySelector("b"); dot.classList.remove("on"); void dot.offsetWidth; dot.classList.add("on"); }
-}
-
 // ---- settings ----
 function settingsPanel() {
   if (detail && !device(detail)) detail = null;
@@ -263,7 +255,7 @@ function routePart() {
   return [el("div", { class: "fields" }, el("h2", {}, "Route"),
     el("p", { class: "dim" }, r.start || r.end ? "You chose where Shot and Surge start or end." : "Follows your desk: from the leftmost device to the rightmost. Move a device and the route moves along."),
     r.from && el("p", {}, r.from === r.to ? `Across ${name(r.from)}` : `${name(r.from)} \u2192 ${name(r.to)}`),
-    pick("start", "Starts at", "Leftmost device"), pick("end", "Ends at", "Rightmost device"), pick("center", "Pulse and Music start at", "Keyboard, or the middle"))];
+    pick("start", "Starts at", "Leftmost device"), pick("end", "Ends at", "Rightmost device"), pick("center", "Pulse starts at", "Keyboard, or the middle"))];
 }
 function huePart() {
   const h = S.hue, link = h.link, box = el("div", { class: "stack" }, el("h2", {}, "Philips Hue"));
@@ -349,6 +341,7 @@ function paintDesk(canvas, list, view, colorsOf, names) {
   const c = canvas.getContext("2d"), { k } = view;
   c.setTransform(ratio, 0, 0, ratio, 0, 0); c.clearRect(0, 0, w, h);
   c.translate(w / 2, h / 2); c.scale(k, k); c.translate(-view.x, -view.y);
+  if (names) grid(c, view, w, h, list);
   const order = [...list].sort((a, b) => layer(a) - layer(b));
   for (const d of order) { // light that falls on the desk, below everything
     const cs = colorsOf(d); if (!cs) continue;
@@ -363,12 +356,43 @@ function paintDesk(canvas, list, view, colorsOf, names) {
     const [hw, hh] = half(d), chosen = d.id === picked;
     if (chosen) { c.beginPath(); c.roundRect(d.x - hw - 0.35, d.y - hh - 0.35, 2 * hw + 0.7, 2 * hh + 0.7, 0.7); c.strokeStyle = "#ffffffb0"; c.lineWidth = 1.5 / k; c.stroke(); }
   }
+  if (names) guides(c, k, list);
   if (names && (tour === 0 || tour === 1 || bar === "settings")) for (const d of order) { // lamps stand behind the rest, so their name goes above
     if (d.id === picked) continue;
     const [, hh] = half(d), above = layer(d) === 1;
     c.fillStyle = "#a3a5ab"; c.font = `${12.5 / k}px "Segoe UI"`; c.textAlign = "center"; c.fillText(d.name, d.x, above ? d.y - hh - 8 / k : d.y + hh + 20 / k);
   }
   if (names && bar === "settings" && part === "route") routeLine(c, k);
+}
+// The desk is a grid of one key per square; every device is a whole number of squares
+const moving = () => drag && drag.moved ? drag.id : nudged && performance.now() - nudged.at < 1200 ? nudged.id : null;
+function grid(c, { k, x, y }, w, h, list) {
+  const [left, right, top, bottom] = [x - w / 2 / k, x + w / 2 / k, y - h / 2 / k, y + h / 2 / k], d = list.find(o => o.id === moving());
+  c.lineWidth = 1 / k; c.strokeStyle = d ? "#ffffff24" : "#ffffff0e"; c.beginPath();
+  for (let i = Math.ceil(left); i <= right; i++) { c.moveTo(i, top); c.lineTo(i, bottom); }
+  for (let i = Math.ceil(top); i <= bottom; i++) { c.moveTo(left, i); c.lineTo(right, i); }
+  c.stroke();
+  if (!d) return;
+  const [a, b] = half(d); c.fillStyle = "#ffffff1c"; c.fillRect(d.x - a, d.y - b, 2 * a, 2 * b);
+}
+const lines = (at, reach) => [at - reach, at, at + reach]; // the two edges and the middle, in one direction
+function snap(d, x, y) { // to the grid, or level with another device if that is nearer
+  const size = half(d), others = onDesk().filter(o => o.id !== d.id);
+  return [x, y].map((v, i) => {
+    const spots = [Math.round(v - size[i]) + size[i]];
+    for (const o of others) lines(i ? o.y : o.x, half(o)[i]).forEach((line, n) => spots.push(line + size[i] * (1 - n)));
+    return spots.reduce((best, s) => Math.abs(s - v) < Math.abs(best - v) - 0.01 ? s : best);
+  });
+}
+function guides(c, k, list) { // shows what the device you move is level with
+  const d = list.find(o => o.id === moving()); if (!d) return;
+  c.strokeStyle = "#5cc8ff"; c.lineWidth = 1.5 / k; c.beginPath();
+  for (const o of list) if (o !== d) for (const i of [0, 1]) {
+    const [p, q] = i ? ["y", "x"] : ["x", "y"], mine = lines(d[p], half(d)[i]), his = lines(o[p], half(o)[i]), j = 1 - i;
+    const from = Math.min(d[q] - half(d)[j], o[q] - half(o)[j]) - 0.5, to = Math.max(d[q] + half(d)[j], o[q] + half(o)[j]) + 0.5;
+    mine.forEach((line, n) => { if (Math.abs(line - his[n]) > 0.01) return; if (i) { c.moveTo(from, line); c.lineTo(to, line); } else { c.moveTo(line, from); c.lineTo(line, to); } });
+  }
+  c.stroke();
 }
 function routeLine(c, k) {
   const a = device(S.route.from), b = device(S.route.to); if (!a || !b || a === b) return;
@@ -397,7 +421,7 @@ addEventListener("keydown", e => {
   const way = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key], d = picked && device(picked);
   if (!way || !d || document.querySelector(".menu")) return;
   e.preventDefault();
-  const now = performance.now(), step = e.shiftKey ? 1 : 0.25;
+  const now = performance.now(), step = e.shiftKey ? 0.5 : 1;
   if (!nudged || nudged.id !== d.id || now - nudged.at > 800) { remember(); nudged = { id: d.id, x: d.x, y: d.y }; } // a row of small steps is undone at once
   nudged.at = now; nudged.x += way[0] * step; nudged.y += way[1] * step;
   d.x = nudged.x; d.y = nudged.y; act("move", { id: d.id, x: d.x, y: d.y });
@@ -412,8 +436,9 @@ deskCanvas.addEventListener("pointerdown", e => {
 deskCanvas.addEventListener("pointermove", e => {
   const p = at(e); deskCanvas.style.cursor = drag ? "grabbing" : p.hit ? "grab" : "default";
   if (!drag) return;
-  const x = p.x + drag.dx, y = p.y + drag.dy;
+  let x = p.x + drag.dx, y = p.y + drag.dy;
   if (!drag.moved && Math.hypot(x - drag.x, y - drag.y) * cam.k < 4) return;
+  [x, y] = snap(device(drag.id), x, y);
   if (!drag.moved) remember();
   Object.assign(drag, { moved: true, x, y }); $("tools").hidden = true;
   if (performance.now() - drag.sent > 40) { drag.sent = performance.now(); act("move", { id: drag.id, x, y }); }
@@ -475,8 +500,7 @@ stream.addEventListener("state", e => {
   if (!view) { firstCheck = !S.introduced; show(S.introduced ? "home" : "check"); } else render();
 });
 stream.onmessage = e => {
-  const [version, which, hex, heard] = e.data.split(" "); if (!S || Number(version) !== S.version) return;
-  if (heard) hear(heard.slice(0, 2), heard.slice(2));
+  const [version, which, hex] = e.data.split(" "); if (!S || Number(version) !== S.version) return;
   const list = which === "example" ? S.example : S.order.map(device), out = {}; let i = 0;
   for (const d of list) { if (!d) return; out[d.id] = d.lights.map(() => { const v = parseInt(hex.substr(6 * i++, 6), 16); return [v >> 16, v >> 8 & 255, v & 255]; }); }
   colors = out;

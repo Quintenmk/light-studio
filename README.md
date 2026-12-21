@@ -3,7 +3,7 @@
 One light show across every light on your desk: keyboard, mouse, headset stand, LED strips and
 Philips Hue, moving together. For Windows.
 
-![A desk in Light Studio: a headset stand, keyboard, mouse and two light bars, with a ring of light spreading on the beat of the music](docs/desk.jpg)
+![A desk in Light Studio: a headset stand, keyboard, mouse and two light bars, on a grid, with bars of light that follow the music](docs/desk.jpg)
 
 You place your devices on a picture of your desk, and the effects travel across them the way they
 really stand:
@@ -11,7 +11,7 @@ really stand:
 - **Shot** charges up at one end of the desk and fires into the other.
 - **Surge** sends a wave from side to side.
 - **Pulse** grows a ring from the middle that lights everything it reaches.
-- **Music** sends out a ring on every beat of what your PC plays.
+- **Music** turns your desk into an equalizer for what your PC plays: bass on the left, treble on the right.
 - **Screen** spreads the colors on your main screen over the whole desk.
 
 Save several environments, change everything while the lights run, and unplug a device mid-show
@@ -46,10 +46,10 @@ are running and closes only those you choose.
 
 Good to know:
 
-- Click a device and use the arrow keys to move it in small steps (with Shift: bigger ones). Ctrl+Z undoes a move.
+- Your desk is a grid of one key per square. Drag a device and it clicks onto the lines; a blue line shows when it is
+  level with another one. The arrow keys move it one square (with Shift: half a square). Ctrl+Z undoes a move.
 - Under Settings, General you choose whether the lights stay on when the window closes, and whether they turn on
   when Windows starts.
-- Music finds beats in the bass. Missing some, or too many? That is what the Sensitivity slider is for.
 - Screen follows the main screen, upright only. Copy-protected video can show up as black, so the lights stay dark.
 - Something doesn't work? Light Studio writes down what goes wrong in `data/errors.txt`. That file stays on your PC.
 
@@ -78,8 +78,8 @@ Everything runs on your own PC. The window is a local page that only this progra
 settings stay in the `data` folder, which is never part of the repository. Light Studio goes online for one
 thing: if no Hue bridge answers on your network, it asks Philips' own finder (discovery.meethue.com).
 
-Music and Screen only listen and look while you use them. They keep a few numbers and a picture of at most
-40 by 40 colors in memory, never use the microphone, and save or send nothing.
+Music and Screen only listen and look while you use them. They keep a moment of sound and a picture of at
+most 40 by 40 colors in memory, never use the microphone, and save or send nothing.
 
 ## For developers
 

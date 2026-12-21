@@ -9,7 +9,7 @@ import models
 import paths
 from effects import Place, Scene, Settings
 from live import Live
-from shapes import box, make_room, usual_spot
+from shapes import box, make_room, on_grid, usual_spot
 
 FILE = paths.DATA / "studio.json"
 MINE = {"keyboard", "mouse", "mouse mat", "headset", "headset stand", "light", "keypad", "led strip", "speaker",
@@ -162,12 +162,15 @@ class Hub:
                 if unit.kind == "mouse mat":  # lies under the mouse, so it takes no room
                     if d.get("x") is None:
                         d["x"], d["y"] = usual_spot(unit)
+                    d["x"], d["y"] = on_grid(unit, (d["x"], d["y"]), turn)
                     continue
                 if d.get("x") is None:
                     d["x"], d["y"] = make_room(unit, usual_spot(unit), turn, taken)
                 elif tidy and unit.id not in env.get("tidied", []):
                     d["x"], d["y"] = make_room(unit, (d["x"], d["y"]), turn, taken)
                     env.setdefault("tidied", []).append(unit.id)
+                else:
+                    d["x"], d["y"] = on_grid(unit, (d["x"], d["y"]), turn)  # placed before there was a grid
                 taken.append((d["x"], d["y"], *box(unit, turn)))
             self.rebuild()
 

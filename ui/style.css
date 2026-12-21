@@ -93,11 +93,6 @@ footer.end { margin-top: auto; display: flex; gap: 20px; align-items: center; co
 .slider output { color: var(--dim); font-variant-numeric: tabular-nums; }
 .follows { margin-top: 22px; display: flex; flex-direction: column; gap: 8px; }
 .warn { color: var(--warn); }
-.hear { display: grid; grid-template-columns: 1fr 10px; gap: 12px; align-items: center; max-width: 320px; }
-.hear i { height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--text) calc(var(--level, 0) * 100%), #3d4047 calc(var(--level, 0) * 100%)); }
-.hear b { width: 10px; height: 10px; border-radius: 50%; background: #3d4047; }
-.hear b.on { animation: beat .4s ease-out; }
-@keyframes beat { from { background: var(--text); } }
 input[type=range] { appearance: none; width: 100%; height: 20px; background: none; cursor: pointer; }
 input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--text) var(--at), #3d4047 var(--at)); }
 input[type=range]::-webkit-slider-thumb { appearance: none; width: 16px; height: 16px; margin-top: -6px; border-radius: 50%; background: var(--text); }

@@ -60,13 +60,11 @@ class Live:
             screen = Screen()
         self.clock, self.sound, self.screen = clock, sound, screen
 
-    def heard(self, t, sense):
-        """The last beats, newest first, as (seconds ago, strength, number, when it was), and how loud the
-        bass and everything together are now (0 to 1)."""
+    def levels(self, fall):
+        """How strong each band of the sound is now (0 to 1), from bass to treble."""
         self.sound.ask()
-        ears, began = self.sound.ears, self.clock.began
-        ears.sense = sense
-        return [(t - (at - began), power, number, at - began) for at, power, number in ears.beats], ears.bass, ears.loud
+        self.sound.ears.fall = fall
+        return self.sound.ears.levels
 
     def picture(self, calm):
         """(columns, rows, and running totals of red, green, blue and weight), or None before the first picture."""

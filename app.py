@@ -12,6 +12,7 @@ import hue
 import models
 import paths
 import sim
+from shapes import on_grid
 
 IN_USE = "Another version of Light Studio is using the lights. Close it first, then try again."
 
@@ -33,7 +34,7 @@ class App:
         """A made-up desk, so there is always something to see."""
         spots = {"Headphone stand": (-4.0, 3.4), "Keyboard": (9.125, 3.125), "Mouse": (21.0, 3.6)}
         units = [models.dress(u) for u in sim.SETUPS["full desk"]()]
-        return E.Scene([E.Place(u, *(u.spot or spots[u.name])) for u in units])
+        return E.Scene([E.Place(u, *on_grid(u, u.spot or spots[u.name])) for u in units])
 
     def _housekeeping(self):
         """Save a moment after the last change, and keep an eye on other lighting apps."""
@@ -83,7 +84,7 @@ class App:
         return self.hub.scene if self.hub.scene.leds or self.searching() else self.example
 
     def frame(self):
-        """The version of the state these colors belong to, one color per light, and for Music what it hears."""
+        """The version of the state these colors belong to, and one color per light."""
         hub, scene = self.hub, self.scene()
         s, out = hub.settings, []
         for led, color in zip(scene.leds, E.render(scene, s, hub.clock.at(time.perf_counter()), scene.leds, hub.live)):
@@ -91,9 +92,7 @@ class App:
             rgb = tuple(round(255 * v * s.hue_brightness) for v in color) if unit.id.startswith("hue|") else \
                 E.to_led(color, s, unit.gamma)
             out.append("%02x%02x%02x" % tuple(max(0, min(255, v)) for v in rgb))
-        ears = s.mode == "music" and getattr(hub.live, "sound", None) and hub.live.sound.ears
-        heard = f" {round(255 * min(1.0, ears.bass)):02x}{ears.count % 256:02x}" if ears else ""
-        return f"{hub.version} {'example' if scene is self.example else 'desk'} {''.join(out)}{heard}"
+        return f"{hub.version} {'example' if scene is self.example else 'desk'} {''.join(out)}"
 
     @staticmethod
     def names(units):
@@ -209,7 +208,7 @@ class App:
         self._known(id)
         x, y = float(x), float(y)
         if math.isfinite(x) and math.isfinite(y):
-            self.hub.change(id, x=round(min(80, max(-60, x)), 3), y=round(min(50, max(-40, y)), 3))
+            self.hub.change(id, x=round(2 * min(80, max(-60, x))) / 2, y=round(2 * min(50, max(-40, y))) / 2)
 
     def do_place(self, places):
         """Put several devices back where they were."""

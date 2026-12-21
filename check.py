@@ -55,18 +55,17 @@ def until(test, seconds=6.0):
 
 
 class FakeLive:
-    """Two beats a second, and a screen that is red on the left and blue on the right."""
+    """Sound in every band, and a screen that is red on the left and blue on the right."""
     def __init__(self):
-        self.shows = Screen(open_screen=None)
+        self.shows, self.sound = Screen(open_screen=None), [0.8] * 20
         self.show(lambda x, y: (255, 0, 0) if x < 0.5 else (0, 0, 255))
 
     def show(self, color, columns=30, rows=16, passed=9.0):
         self.shows.blend(columns, rows, b"".join(
             bytes((*reversed(color((x + .5) / columns, (y + .5) / rows)), 0)) for y in range(rows) for x in range(columns)), passed)
 
-    def heard(self, t, _sense):
-        last = int(t * 2)
-        return [(t - k / 2, 1.0 if k % 2 else 0.4, k, k / 2) for k in range(last, max(-1, last - 8), -1)], 0.5, 0.5
+    def levels(self, _fall):
+        return self.sound
 
     def picture(self, _calm):
         return self.shows.picture
@@ -135,40 +134,57 @@ def check_route():
 
 
 def check_music():
-    """Finds the beats of a drum at any volume, and none in silence, a steady tone or a slowly swelling one."""
-    rate, kicks = 12000, [0.5 * k for k in range(1, 12)]
+    """Low sound lights the left and high sound the right, at any volume, as straight bars from the front."""
+    rate = 48000
 
-    def listen(sound, level=1.0):
-        ears, found = Ears(rate, 1), {}
-        for i in range(0, len(sound), 120):
-            ears.hear(array("f", (v * level for v in sound[i:i + 120])), (i + 120) / rate)
-            found.update({number: at for at, _, number in ears.beats})
-        return list(found.values()), ears
-    drum = array("f", bytes(4 * 6 * rate))
-    for i in range(len(drum)):
-        since = i / rate - max((k for k in kicks if k <= i / rate), default=9)
-        if since >= 0:
-            drum[i] = 0.8 * math.sin(math.tau * (48 * since + 3.2 * (1 - math.exp(-since * 35)))) * math.exp(-since * 11)
-    for level in (1.0, 0.01):
-        beats, ears = listen(drum, level)
-        assert len(beats) == len(kicks) and all(-0.02 < b - k < 0.06 for b, k in zip(beats, kicks)), (level, beats)
-        assert ears.hears()
-    tone = [0.5 * math.sin(math.tau * 55 * i / rate) for i in range(4 * rate)]
-    swell = [v * (0.6 + 0.4 * math.sin(math.tau * 0.3 * i / rate)) for i, v in enumerate(tone)]
-    for name, sound, most in ("silence", [0.0] * rate, 0), ("tone", tone, 1), ("swell", swell, 1):
-        beats, ears = listen(sound)
-        assert len(beats) <= most, (name, beats)
-        assert ears.hears() == (name != "silence")
-    # a light shows one ring's color at a time, and the ring reaches the keyboard before the mouse
+    def listen(hz, level=0.5, seconds=1.0, ears=None):
+        ears = ears or Ears(rate, 1)
+        for i in range(0, int(rate * seconds), 480):
+            ears.hear(array("f", (level * math.sin(math.tau * hz * n / rate) for n in range(i, i + 480))))
+        return ears
+    for level in (0.5, 0.005):
+        tops = [max(range(20), key=listen(hz, level, 0.3).levels.__getitem__) for hz in (60, 250, 1000, 5000)]
+        assert tops == sorted(set(tops)) and tops[0] < 4 and tops[-1] > 15, (level, tops)
+    ears = listen(1000)
+    assert max(ears.levels) > 0.9 and ears.hears()
+    listen(0, 0, 0.5, ears)
+    assert max(ears.levels) == 0, "a bar stays up in silence"
+    assert not listen(0, 0).hears()
+
     h = open_hub(sim.Sim)
-    s = E.Settings({"mode": "music", "palette": "custom", "custom_colors": ["#ff0000", "#0000ff"], "color_mode": "alternate"})
-    for i in range(200):
-        for color in E.render(h.scene, s, 3 + i / 40, h.scene.leds, h.live):
-            assert min(color[0], color[2]) < 0.3, (i, color)
-    place = {p.unit.name: p for p in h.scene.places.values()}
-    mouse, key = place["Mouse"].leds[0], min(place["Keyboard"].leds, key=lambda li: math.hypot(li.x - h.scene.cx, li.y - h.scene.cy))
-    at = lambda led, t: max(E.render(h.scene, s, t, [led], h.live)[0])  # noqa: E731
-    assert at(key, 3.52) > 2 * at(key, 3.49) and at(mouse, 3.52) < 0.5 < at(mouse, 3.75), (at(key, 3.49), at(key, 3.52), at(mouse, 3.75))
+    s = E.Settings({"mode": "music", "music_height": 0.6, "palette": "custom", "custom_colors": ["#ffffff"]})
+    keys = next(p for p in h.scene.places.values() if p.unit.kind == "keyboard").leds
+    show = lambda leds, sound: (setattr(h.live, "sound", sound), [c[0] for c in E.render(h.scene, s, 3, leds, h.live)])[1]  # noqa: E731
+    assert min(show(h.scene.leds, [1.0] * 20)) > 0.99 and max(show(h.scene.leds, [0.0] * 20)) < 0.06
+    rows = {}
+    for led, light in zip(keys, show(keys, [0.5] * 20)):
+        rows.setdefault(round(led.y), set()).add(round(light, 3))
+    heights = [max(rows[y]) for y in sorted(rows)]  # from the back to the front
+    assert all(len(v) == 1 for v in rows.values()) and heights == sorted(heights) and heights[0] < 0.1 < 0.9 < heights[-1], rows
+    place = {p.unit.name: p.leds for p in h.scene.places.values()}
+    bass = [1.0] * 7 + [0.0] * 13
+    assert min(show(place["Headphone stand"], bass)) > 0.9 and max(show(place["Mouse"], bass)) < 0.1
+    h.close()
+
+
+def check_grid():
+    """Every device covers whole squares and stands on the lines, also one that was placed before there was a grid."""
+    for name in sim.SETUPS:
+        h = open_hub(lambda hub, n=name: sim.Sim(hub, n))
+        app = App(h, name)
+        for turn in range(2):
+            for p in h.scene.places.values():
+                assert all(isinstance(v, int) for v in p.unit.size), (name, p.id, p.unit.size)
+                assert all(v * 2 % 1 == 0 for v in (p.x, p.y)), (name, p.id, p.x, p.y)
+            for uid in list(h.scene.places):
+                app.do("move", {"id": uid, "x": 3.21, "y": 7.77})
+                app.do("turn", {"id": uid})
+        app.close()
+    old = store()
+    old.environment["devices"] = {"sim|Mouse|1": {"name": "Mouse", "on": True, "x": 22.349, "y": 3.029, "turn": 0}}
+    h = open_hub(sim.Sim, saved=old)
+    mouse = h.scene.places["sim|Mouse|1"]
+    assert (mouse.x, mouse.y) == (22, 3.5), (mouse.x, mouse.y)
     h.close()
 
 

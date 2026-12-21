@@ -32,6 +32,11 @@ SIZES = {
     "cooler": (6.3, 6.3), "case": (9.0, 12.0), "drive": (4.0, 5.4), "light": (3.0, 3.0),
     "accessory": (4.0, 4.0), "other": (4.0, 4.0),
 }
+def squares(size):
+    """Every device covers a whole number of squares of the desk, so their edges can line up exactly."""
+    return tuple(max(1, math.ceil(v - 0.3)) for v in size)
+
+
 # Things you see as one object: an effect lights them up as a whole. It travels across everything else.
 WHOLE = {"mouse", "headset stand", "headset", "speaker", "microphone", "gamepad", "cooler", "drive", "memory",
          "accessory", "other"}
@@ -221,7 +226,7 @@ def dress(unit, own=None):
     kind = own.get("kind") or (known[0] if known else unit.reported)
     unit.kind, unit.grid, unit.style = kind, False, None
     matrix = next((z for z in unit.zones if z[2]), None)
-    size, source = SIZES.get(kind, SIZES["other"]), "Estimated from the type of device"
+    size, source = squares(SIZES.get(kind, SIZES["other"])), "Estimated from the type of device"
     if kind == "speaker" and len(unit.zones) > 1:  # a pair
         size = 9.2, 6.4
     if kind in ("keyboard", "keypad") and matrix:
@@ -262,7 +267,7 @@ def dress(unit, own=None):
             light.dx, light.dy = x, y
             if light.angle is not None:
                 light.angle = math.atan2(y, x) % TAU
-    unit.lights, unit.size, unit.source_of_shape = lights, size, source
+    unit.lights, unit.size, unit.source_of_shape = lights, squares(size), source
     unit.gamma = 1.15 if unit.grid else 1.6
     unit.whole = kind in WHOLE
     return unit

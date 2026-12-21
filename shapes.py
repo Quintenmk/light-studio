@@ -72,14 +72,20 @@ def box(unit, turn=0):
     return (d / 2, w / 2) if turn % 2 else (w / 2, d / 2)
 
 
-def make_room(unit, spot, turn, taken, gap=0.5):
+def on_grid(unit, spot, turn=0):
+    """The desk is a grid of one key per square, and every device is a whole number of squares. This puts its
+    edges on the nearest lines. Halfway between two lines is fine too: that is where middles can line up."""
+    return [v if v * 2 % 1 == 0 else round(v - half) + half for v, half in zip(spot, box(unit, turn))]
+
+
+def make_room(unit, spot, turn, taken, gap=1):
     """Move a device outwards until it no longer covers another. taken: (x, y, half width, half depth)."""
-    x, y = spot
+    x, y = on_grid(unit, spot, turn)
     hw, hd = box(unit, turn)
     back = unit.kind in ("light", "led strip")
-    step = (0, -0.25) if back else (-0.25, 0) if x < MIDDLE[0] else (0.25, 0)
+    step = (0, -1) if back else (-1, 0) if x < MIDDLE[0] else (1, 0)
     for _ in range(400):
         if all(abs(x - tx) >= hw + tw + gap or abs(y - ty) >= hd + td + gap for tx, ty, tw, td in taken):
             break
         x, y = x + step[0], y + step[1]
-    return [round(x, 3), round(y, 3)]
+    return [x, y]
