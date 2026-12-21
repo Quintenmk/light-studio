@@ -50,7 +50,8 @@ SPECS = {
     "curve": (1.0, 1.0, 2.5, 0.05, "Acceleration (1 = steady, higher = speeds up)", "Shot"),
     "tail_keys": (7, 1, 25, 1, "Tail length (keys)", "Shot"),
     "shot_rows": (3.0, 1.0, 6.0, 0.5, "Width (key rows lit)", "Shot"),
-    "surge_time": (2.5, 0.6, 5.0, 0.1, "Time per pass (s)", "Surge"),
+    "surge_speed": (13, 5, 100, 1, "Speed (keys per second, average)", "Surge"),
+    "surge_curve": (1.0, 1.0, 2.5, 0.05, "Acceleration (1 = steady, higher = faster in the middle)", "Surge"),
     "surge_gap": (1.3, 0.4, 3.0, 0.05, "Time between passes (s)", "Surge"),
     "stream_speed": (0.5, 0.1, 2.0, 0.05, "Speed", "Stream"),
     "stream_gap": (0.42, 0.15, 1.0, 0.01, "Distance between pulses", "Stream"),
@@ -110,6 +111,10 @@ class Settings:
             data["shot_speed"] = round(0.99 / KEY_W / data["flight"])
         if "shot_tail" in data and "tail_keys" not in data:
             data["tail_keys"] = round((data["shot_tail"] + 0.05) / KEY_W * TAIL_FOLDS)
+        # ... and from before the surge had a speed and an acceleration (it always moved like 1.9)
+        if "surge_time" in data and "surge_speed" not in data:
+            data["surge_speed"] = round(1.21 / KEY_W / data["surge_time"])
+            data.setdefault("surge_curve", 1.9)
         for name in self.names():
             if name in data:
                 value = data[name]
@@ -482,17 +487,20 @@ def one_shot(now, k, start, pal, current, out):
                 Ripple(0.5, since * 2.0, 0.2, c2, fade(since, 0.45))]
 
 
-def smooth(s):
-    return s * s * s * (s * (6 * s - 15) + 10)
+def ease(s, curve):
+    """Speeds up to the middle and slows down again: how far (0 to 1) at time s (0 to 1); curve 1 = steady."""
+    return 0.5 * (2 * s) ** curve if s < 0.5 else 1 - 0.5 * (2 - 2 * s) ** curve
 
 
-def reach(x, start_x, end_x):
-    """How far through a surge (0 to 1) the head gets to x."""
-    target, lo, hi = (x - start_x) / (end_x - start_x), 0.0, 1.0
-    for _ in range(30):
-        mid = (lo + hi) / 2
-        lo, hi = (mid, hi) if smooth(mid) < target else (lo, mid)
-    return lo
+def unease(f, curve):
+    """The time (0 to 1) at which ease() has come as far as f."""
+    return ease(f, 1 / curve)
+
+
+def surge_span():
+    """Where a surge starts and ends (just outside the devices), and the seconds it takes."""
+    start_x, end_x = stand_x() - 0.16, hit_x() + 0.17
+    return start_x, end_x, (end_x - start_x) / KEY_W / S.surge_speed
 
 
 def surge(t, pal):
@@ -501,24 +509,21 @@ def surge(t, pal):
     current = pal.event(n, n * gap)
     spin = t * 3.0
     out = [Orbit(spin, 0.9, current, 0.3), Orbit(spin + math.pi, 0.9, current, 0.3)]
-    for k in range(max(0, n - int((S.surge_time + 1) / gap) - 1), n + 1):
+    for k in range(max(0, n - int((surge_span()[2] + 1) / gap) - 1), n + 1):
         one_surge(t - k * gap, k, k * gap, pal, out)
     return out, current
 
 
 def one_surge(now, k, start, pal, out):
     c, c2 = pal.event(k, start), pal.event(k, start, S.tail_shift)
-    span = S.surge_time
-    start_x, end_x = stand_x() - 0.16, hit_x() + 0.17
-    s_launch, s_arrive = reach(stand_x(), start_x, end_x), reach(hit_x(), start_x, end_x)
-
-    def pos(s):
-        return start_x + (end_x - start_x) * smooth(s)
+    start_x, end_x, span = surge_span()
+    curve, path = S.surge_curve, end_x - start_x
+    s_launch, s_arrive = (unease((x - start_x) / path, curve) for x in (stand_x(), hit_x()))
     if now < span:
         s = now / span
-        v = 16 * s * s * (1 - s) ** 2  # 0 at the ends, 1 in the middle
         # slow = a compact bright ball, fast = a long streak
-        out.append(Comet(pos(s), lane, 0.03 + 0.15 * v, 0.025 + 0.03 * v, 0.4, c, c2,
+        v = min(1.0, curve * (2 * min(s, 1 - s)) ** (curve - 1) / 1.9)
+        out.append(Comet(start_x + path * ease(s, curve), lane, 0.03 + 0.15 * v, 0.025 + 0.03 * v, 0.4, c, c2,
                          0.9 + 0.4 * (1 - v), 0.15 + 0.25 * (1 - v)))
     out.append(Light(0, None, c, 0.7 * fade(now - span * s_launch, 0.2), STAND_KINDS))
     arrive = now - span * s_arrive
