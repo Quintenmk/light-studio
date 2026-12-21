@@ -1,6 +1,6 @@
-"""What an effect can follow besides the clock: the sound this PC plays (sound.py) and its screen (screen.py).
+"""What an effect can follow besides the clock: this PC's screen (screen.py).
 
-Each reader runs in its own thread, and only while an effect asks for it. What it reads stays in memory
+It is read in its own thread, and only while an effect asks for it. What is read stays in memory
 for a moment and is never saved or sent anywhere.
 """
 import threading
@@ -49,22 +49,13 @@ class Reader:
 
 
 class Live:
-    """Both readers, in the time of the show."""
+    """What the effects may ask for."""
 
-    def __init__(self, clock, sound=None, screen=None):
-        if sound is None:
-            from sound import Sound
-            sound = Sound()
+    def __init__(self, screen=None):
         if screen is None:
             from screen import Screen
             screen = Screen()
-        self.clock, self.sound, self.screen = clock, sound, screen
-
-    def levels(self, fall):
-        """How strong each band of the sound is now (0 to 1), from bass to treble."""
-        self.sound.ask()
-        self.sound.ears.fall = fall
-        return self.sound.ears.levels
+        self.screen = screen
 
     def picture(self, calm):
         """(columns, rows, and running totals of red, green, blue and weight), or None before the first picture."""
@@ -73,11 +64,8 @@ class Live:
         return self.screen.picture
 
     def message(self, mode):
-        """What the person should know about the sound or the screen, if anything."""
-        if mode == "music":
-            return self.sound.message or ("" if self.sound.ears.hears() else "It is quiet now. Play some music.")
+        """What the person should know about the screen, if anything."""
         return self.screen.message if mode == "screen" else ""
 
     def close(self):
-        self.sound.close()
         self.screen.close()

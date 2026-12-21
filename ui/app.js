@@ -4,15 +4,14 @@
 const KEY = new URLSearchParams(location.search).get("key"), PAGE = Math.random().toString(36).slice(2);
 const $ = id => document.getElementById(id);
 const MODES = { shot: ["Shot", "Fires across the desk"], surge: ["Surge", "A wave from side to side"], pulse: ["Pulse", "A ring from the middle"],
-  music: ["Music", "Bars that follow the sound"], screen: ["Screen", "The colors on your screen"] };
-const FOLLOWS = { music: "Follows the sound this PC plays. Nothing is recorded or sent.", screen: "Follows your main screen. Nothing is recorded or sent." };
+  screen: ["Screen", "The colors on your screen"] };
+const FOLLOWS = { screen: "Follows your main screen. Nothing is recorded or sent." };
 const pct = v => Math.round(v * 100) + "%", sec = v => v.toFixed(1) + " s", num = n => v => v.toFixed(n);
 const SLIDERS = {
   charge: ["Charge-up", sec], shot_speed: ["Bullet speed", v => v + " keys/s"], after: ["Pause after the hit", sec],
   curve: ["Acceleration", num(2)], tail_keys: ["Tail length", v => v + (v === 1 ? " key" : " keys")], shot_rows: ["Width", v => v + " rows"],
   surge_speed: ["Speed", v => v + " keys/s"], surge_curve: ["Acceleration", num(2)], surge_gap: ["Time between passes", v => v.toFixed(2) + " s"],
   pulse_step: ["Ring speed", v => (1 / v).toFixed(1) + " keys/s", true], pulse_interval: ["Time between pulses", sec], pulse_thickness: ["Ring thickness", v => v.toFixed(1) + " keys"],
-  music_height: ["Height", pct], music_fall: ["Fall time", v => v.toFixed(2) + " s"], music_width: ["Bar width", v => v + (v === 1 ? " key" : " keys")],
   screen_calm: ["Smoothness", v => v ? v.toFixed(2) + " s" : "Off"], screen_boost: ["Color strength", pct],
   color_drift: ["Drift speed", num(3)], tail_shift: ["Tail color shift", num(2)], brightness: ["Brightness", pct], hue_brightness: ["Hue brightness", pct],
 };

@@ -1,8 +1,8 @@
-"""The effects: Shot, Surge, Pulse, Music and Screen, for any set of devices.
+"""The effects: Shot, Surge, Pulse and Screen, for any set of devices.
 
 Nothing here knows a brand or a model. Each effect only looks at where each light is and at the route:
 the device it starts from and the device it ends at. Everything is worked out from the clock, so every
-device can be told in advance what to show; Music and Screen also follow what live.py hears and sees.
+device can be told in advance what to show; Screen follows what live.py sees instead.
 Distances are in keys (see shapes.py).
 """
 import math
@@ -35,19 +35,15 @@ SPECS = {
     "pulse_step": (0.06, 0.05, 0.3, 0.01, "Pulse"),
     "pulse_interval": (2.5, 0.3, 3.0, 0.1, "Pulse"),
     "pulse_thickness": (1.5, 0.5, 4.0, 0.1, "Pulse"),
-    "music_height": (0.5, 0.0, 1.0, 0.05, "Music"),
-    "music_fall": (0.3, 0.1, 1.0, 0.05, "Music"),
-    "music_width": (2, 1, 4, 1, "Music"),
     "screen_calm": (0.15, 0.0, 1.0, 0.05, "Screen"),
     "screen_boost": (1.5, 1.0, 2.5, 0.1, "Screen"),
 }
-MODE_NAMES = ["shot", "surge", "pulse", "music", "screen"]
+MODE_NAMES = ["shot", "surge", "pulse", "screen"]
 CHOICES = {
     "mode": ("shot", MODE_NAMES),
     "palette": ("plasma", [*PALETTES, "custom"]),
     "color_mode": ("drift", ["drift", "alternate"]),
 }
-BANDS = 20        # Music: from bass to treble (see sound.py)
 AMBIENT = 0.14   # background glow between effects
 TAIL_FOLDS = 2.3  # a tail's length is where it has faded to a tenth: 2.3 times its e-folding length
 SPREAD = {"shot": 1.6, "surge": 1.3, "pulse": 1.0}  # how much wider an effect looks on lone room lights
@@ -210,31 +206,7 @@ class Scene:
         else:
             xs, ys = [led.x for led in self.leds] or [0], [led.y for led in self.leds] or [0]
             self.cx, self.cy = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
-        self._areas, self._bars = {}, {}
-
-    def bars(self, width):
-        """Music: light -> (bar, its bands from and up to, the light's row, how many rows (0: one color), 0 to 1 across)."""
-        if width not in self._bars:
-            wide, known = [p for p in self.places.values() if p.wide], {}  # the bars stand on these
-            edges = [p.x + side * (p.half_w + 0.5) for p in wide for side in (-1, 1)] or [led.x for led in self.leds]
-            left, span = min(edges), max(edges) - min(edges)
-            count = max(1, round(span / width)) if wide else 6
-            for led in self.leds:
-                p = led.place
-                share = min(1.0, max(0.0, ((led.x if p.wide else p.x) - left) / span)) if span > 1 else 0.0
-                bar = min(count - 1, int(share * count))
-                if p.long and p.half_d > 0.7:  # rows of a keyboard, or a strip that runs from front to back
-                    rows, row = 2 * p.half_d + 1, p.y + p.half_d - led.y
-                else:
-                    rows = row = 0
-                if rows or p.wide:
-                    low, high = int(bar * BANDS / count), math.ceil((bar + 1) * BANDS / count)
-                else:  # one color: listen to a third of the sound
-                    low = round(share * BANDS * 2 / 3)
-                    high = low + BANDS // 3
-                known[led] = bar, low, high, row, rows, (bar + 0.5) / count
-            self._bars = {width: known}
-        return self._bars[width]
+        self._areas = {}
 
     def areas(self, columns, rows):
         """The part of the screen each light looks at, when the picture is spread out over the whole desk:
@@ -508,25 +480,6 @@ def pulse(sc, s, t, pal, _live):
     return out, pal.event(shown, shown * interval)
 
 
-def music(sc, s, t, leds, live):
-    """Bars on the desk: bass on the left, treble on the right. On a keyboard they rise from the front row to
-    the back. A small device or lamp has one color, and is as bright as the part of the sound it stands in."""
-    levels, pal, bars, out = live.levels(s.music_fall), Palette(s), sc.bars(s.music_width), []
-    curve, known = 2 ** (2.6 * (0.6 - s.music_height)), {}
-    for led in leds:
-        color, low, high, row, rows, share = bars[led]
-        if (low, high) not in known:
-            part = levels[low:high]
-            known[low, high] = (max(part) if rows else sum(part) / len(part)) ** curve
-        level = known[low, high]
-        if rows:
-            level = min(1.0, max(0.0, level * rows - row))  # the top row of a bar fades in
-        shine = 0.05 + 0.95 * level
-        out.append(tuple(v * shine for v in (pal.stops[color % len(pal.stops)] if pal.alternate
-                                             else pal.smooth(0.85 * share + t * pal.drift))))
-    return out
-
-
 MODES = {"shot": shot, "surge": surge, "pulse": pulse}
 
 
@@ -554,8 +507,6 @@ def render(scene, s, t, leds, live=None):
         return []
     if s.mode == "screen":
         return screen(scene, s, leds, live)
-    if s.mode == "music":
-        return music(scene, s, t, leds, live)
     parts, current = MODES[s.mode](scene, s, max(0.0, t), Palette(s), live)
     parts.append(Glow(0, None, current, AMBIENT * (0.75 + 0.25 * math.sin(TAU * t / 7))))
     acc = [[0.0, 0.0, 0.0] for _ in leds]

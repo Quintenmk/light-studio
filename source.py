@@ -76,9 +76,10 @@ class Source:
             for old, new in zip(self.units, units):
                 old.addr = new.addr
         news = message != self.message or not self.ready
-        self.message, self.ready = message, True
+        self.message = message
         if changed or news:
             self.hub.units_changed()
+        self.ready = True  # only now: the devices have their places
 
     def _run(self):
         frames, count_from = 0, time.perf_counter()

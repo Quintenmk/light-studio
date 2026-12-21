@@ -1,4 +1,4 @@
-"""Talking to Windows' own sound and graphics parts (COM objects) with only ctypes."""
+"""Talking to Windows' own graphics parts (COM objects) with only ctypes."""
 import ctypes as C
 import uuid
 

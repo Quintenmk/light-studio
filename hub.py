@@ -90,7 +90,7 @@ class Hub:
         self.store = store or Store()
         self.settings = Settings(self.store.environment["settings"])
         self.clock, self.scene, self.version = Clock(), Scene([]), 0
-        self.live = live or Live(self.clock)
+        self.live = live or Live()
         self.lit, self.identify, self.probe = False, {}, None
         self.exclusive, self._claim = exclusive, None
         self.sources = [make(self) for make in sources]

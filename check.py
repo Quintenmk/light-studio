@@ -1,5 +1,5 @@
 """Test every scenario without touching a real light:  python check.py          everything
-                                                    python check.py hue music   only these
+                                                    python check.py hue screen  only these
 
 Uses simulated devices, and pretend OpenRGB and Hue connections that speak the real protocols.
 """
@@ -34,7 +34,6 @@ from hub import Hub, Store
 from live import Live
 from screen import Screen
 from shapes import Unit, box
-from sound import Ears
 from web import Window
 
 FOLDER = Path(tempfile.mkdtemp(prefix="light-studio-check-"))
@@ -55,17 +54,14 @@ def until(test, seconds=6.0):
 
 
 class FakeLive:
-    """Sound in every band, and a screen that is red on the left and blue on the right."""
+    """A screen that is red on the left and blue on the right."""
     def __init__(self):
-        self.shows, self.sound = Screen(open_screen=None), [0.8] * 20
+        self.shows = Screen(open_screen=None)
         self.show(lambda x, y: (255, 0, 0) if x < 0.5 else (0, 0, 255))
 
     def show(self, color, columns=30, rows=16, passed=9.0):
         self.shows.blend(columns, rows, b"".join(
             bytes((*reversed(color((x + .5) / columns, (y + .5) / rows)), 0)) for y in range(rows) for x in range(columns)), passed)
-
-    def levels(self, _fall):
-        return self.sound
 
     def picture(self, _calm):
         return self.shows.picture
@@ -133,40 +129,6 @@ def check_route():
     h.close()
 
 
-def check_music():
-    """Low sound lights the left and high sound the right, at any volume, as straight bars from the front."""
-    rate = 48000
-
-    def listen(hz, level=0.5, seconds=1.0, ears=None):
-        ears = ears or Ears(rate, 1)
-        for i in range(0, int(rate * seconds), 480):
-            ears.hear(array("f", (level * math.sin(math.tau * hz * n / rate) for n in range(i, i + 480))))
-        return ears
-    for level in (0.5, 0.005):
-        tops = [max(range(20), key=listen(hz, level, 0.3).levels.__getitem__) for hz in (60, 250, 1000, 5000)]
-        assert tops == sorted(set(tops)) and tops[0] < 4 and tops[-1] > 15, (level, tops)
-    ears = listen(1000)
-    assert max(ears.levels) > 0.9 and ears.hears()
-    listen(0, 0, 0.5, ears)
-    assert max(ears.levels) == 0, "a bar stays up in silence"
-    assert not listen(0, 0).hears()
-
-    h = open_hub(sim.Sim)
-    s = E.Settings({"mode": "music", "music_height": 0.6, "palette": "custom", "custom_colors": ["#ffffff"]})
-    keys = next(p for p in h.scene.places.values() if p.unit.kind == "keyboard").leds
-    show = lambda leds, sound: (setattr(h.live, "sound", sound), [c[0] for c in E.render(h.scene, s, 3, leds, h.live)])[1]  # noqa: E731
-    assert min(show(h.scene.leds, [1.0] * 20)) > 0.99 and max(show(h.scene.leds, [0.0] * 20)) < 0.06
-    rows = {}
-    for led, light in zip(keys, show(keys, [0.5] * 20)):
-        rows.setdefault(round(led.y), set()).add(round(light, 3))
-    heights = [max(rows[y]) for y in sorted(rows)]  # from the back to the front
-    assert all(len(v) == 1 for v in rows.values()) and heights == sorted(heights) and heights[0] < 0.1 < 0.9 < heights[-1], rows
-    place = {p.unit.name: p.leds for p in h.scene.places.values()}
-    bass = [1.0] * 7 + [0.0] * 13
-    assert min(show(place["Headphone stand"], bass)) > 0.9 and max(show(place["Mouse"], bass)) < 0.1
-    h.close()
-
-
 def check_grid():
     """Every device covers whole squares and stands on the lines, also one that was placed before there was a grid."""
     for name in sim.SETUPS:
@@ -225,7 +187,7 @@ def check_live():
 
     screen = Screen(Gpu)
     screen.IDLE = 0.3
-    live = Live(type("Clock", (), {"began": 0.0}), sound=screen, screen=screen)
+    live = Live(screen=screen)
     assert not Gpu.opened
     assert until(lambda: live.picture(0.0)) and not live.message("screen")
     assert until(lambda: Gpu.closed == 1), "kept reading while nobody asked"
@@ -422,7 +384,7 @@ def check_window():
     assert (h.scene.places[mouse].x, h.store.environment["devices"][mouse]["turn"]) == (21, 0)
     do("stay", on=False)
     assert app.state()["stay"] is False and h.store.stay is False
-    do("set", name="mode", value="music")
+    do("set", name="mode", value="screen")
     assert len(app.frame().split(" ")) == 3 + (h.live.__class__ is Live)
     do("set", name="mode", value="shot")
     do("on", id=mouse, on=False)
