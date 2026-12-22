@@ -80,10 +80,12 @@ footer.end { margin-top: auto; display: flex; gap: 20px; align-items: center; co
 .panel { background: var(--panel); overflow: hidden; min-height: 0; }
 
 /* effects */
-.effects { display: grid; grid-template-columns: 250px 1fr 300px; height: 100%; }
+.effects { display: grid; grid-template-columns: 440px 1fr 300px; height: 100%; }
 .effects > div { padding: 18px 22px; overflow: auto; }
 .effects > div + div { border-left: 1px solid var(--line); }
-.mode { display: block; width: 100%; text-align: left; background: none; padding: 6px 14px; }
+.effects > .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; align-content: start; padding: 14px 16px; }
+.modes h3 { margin: 0 0 4px 14px; color: var(--dim); }
+.mode { display: block; width: 100%; text-align: left; background: none; padding: 4px 14px; }
 .mode + .mode { margin-top: 2px; }
 .mode b { display: block; font-size: 15px; font-weight: 600; }
 .mode span { color: var(--dim); }
@@ -157,5 +159,5 @@ dialog canvas { width: 100%; height: 400px; background: #121316; border-radius: 
 .toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); background: var(--bad); color: #22100d; font-weight: 600; border-radius: 10px; padding: 12px 18px; max-width: 80vw; z-index: 9; }
 .gone p { max-width: 560px; line-height: 1.5; text-align: center; overflow-wrap: anywhere; }
 .gone { position: fixed; inset: 0; background: var(--bg); display: grid; place-items: center; z-index: 10; color: var(--dim); }
-@media (max-width: 980px) { .effects { grid-template-columns: 200px 1fr 250px; } .settings { grid-template-columns: 160px 1fr; } .detail { grid-template-columns: 220px 1fr; } }
+@media (max-width: 980px) { .effects { grid-template-columns: 240px 1fr 250px; } .mode span { display: none; } .settings { grid-template-columns: 160px 1fr; } .detail { grid-template-columns: 220px 1fr; } }
 @media (prefers-reduced-motion: reduce) { .hint { animation: none; box-shadow: 0 0 0 4px #ffffff38; } .switch::after { transition: none; } }

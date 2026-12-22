@@ -13,6 +13,14 @@ really stand:
 - **Pulse** grows a ring from the middle that lights everything it reaches.
 - **Screen** spreads the colors on your main screen over the whole desk.
 
+Five calm effects never flash, at any setting:
+
+- **Drift** slides wide, soft bands of color across the desk, or lets them stand still.
+- **Breathe** makes the whole desk slowly brighter and dimmer.
+- **Embers** lets a few keys at a time glow up and fade, while the lamps stay warm and steady.
+- **Tide** rolls a soft glow over the desk, rests, and rolls it back.
+- **Sunset** goes from warm white through orange to a dim red, and stays there.
+
 Save several environments, change everything while the lights run, and unplug a device mid-show
 without stopping the rest. Close the window and the lights stay on: Light Studio waits next to the clock
 (perhaps behind the ^ arrow), where you can stop the lights, switch environments or quit.
@@ -88,7 +96,7 @@ nothing.
 | `ui/` | The page: screens (`app.js`), device drawings (`draw.js`), looks (`style.css`) |
 | `models.py`, `shapes.py` | What devices look like, and where they stand |
 | `hub.py` | Saved environments, and which device shows what |
-| `effects.py` | The five effects, for lights in any arrangement |
+| `effects.py`, `calm/` | The effects, for lights in any arrangement; the calm ones have a file each |
 | `live.py`, `screen.py`, `com.py` | Following the screen of this PC |
 | `desktop.py` | The icon next to the clock, and starting along with Windows |
 | `source.py`, `orgb.py`, `hue.py` + `hue_stream.py`, `apex.py` | Finding, lighting, losing and finding again |

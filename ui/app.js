@@ -4,14 +4,21 @@
 const KEY = new URLSearchParams(location.search).get("key"), PAGE = Math.random().toString(36).slice(2);
 const $ = id => document.getElementById(id);
 const MODES = { shot: ["Shot", "Fires across the desk"], surge: ["Surge", "A wave from side to side"], pulse: ["Pulse", "A ring from the middle"],
-  screen: ["Screen", "The colors on your screen"] };
-const FOLLOWS = { screen: "Follows your main screen. Nothing is recorded or sent." };
+  screen: ["Screen", "The colors on your screen"], drift: ["Drift", "Soft bands of color"], breathe: ["Breathe", "Brighter and dimmer"],
+  embers: ["Embers", "Keys that glow and fade"], tide: ["Tide", "Rolls over and back"], sunset: ["Sunset", "Ends in a dim red"] };
+const GROUPS = { Lively: ["shot", "surge", "pulse", "screen"], Calm: ["drift", "breathe", "embers", "tide", "sunset"] };
+const OWN = { screen: "They come from your screen.", embers: "Embers has its own warm colors.", sunset: "Sunset has its own colors." };
+const FOLLOWS = { sunset: "Begins when you choose it or start the lights. Choose it again to start over.", screen: "Follows your main screen. Nothing is recorded or sent." };
 const pct = v => Math.round(v * 100) + "%", sec = v => v.toFixed(1) + " s", num = n => v => v.toFixed(n);
 const SLIDERS = {
   charge: ["Charge-up", sec], shot_speed: ["Bullet speed", v => v + " keys/s"], after: ["Pause after the hit", sec],
   curve: ["Acceleration", num(2)], tail_keys: ["Tail length", v => v + (v === 1 ? " key" : " keys")], shot_rows: ["Width", v => v + " rows"],
   surge_speed: ["Speed", v => v + " keys/s"], surge_curve: ["Acceleration", num(2)], surge_gap: ["Time between passes", v => v.toFixed(2) + " s"],
   pulse_step: ["Ring speed", v => (1 / v).toFixed(1) + " keys/s", true], pulse_interval: ["Time between pulses", sec], pulse_thickness: ["Ring thickness", v => v.toFixed(1) + " keys"],
+  drift_speed: ["Speed", v => v ? v.toFixed(1) + " keys/s" : "Still"], drift_width: ["Band width", v => v + " keys"],
+  breathe_time: ["One breath", v => v + " s"], breathe_depth: ["Depth", pct], embers_amount: ["Glowing keys", pct], embers_time: ["Glow time", v => v + " s"],
+  tide_speed: ["Speed", v => v.toFixed(1) + " keys/s"], tide_width: ["Softness", v => v + " keys"],
+  sunset_minutes: ["Duration", v => v + " min"], sunset_end: ["Brightness at the end", pct],
   screen_calm: ["Smoothness", v => v ? v.toFixed(2) + " s" : "Off"], screen_boost: ["Color strength", pct],
   color_drift: ["Drift speed", num(3)], tail_shift: ["Tail color shift", num(2)], brightness: ["Brightness", pct], hue_brightness: ["Hue brightness", pct],
 };
@@ -189,11 +196,11 @@ function effectsPanel() {
     const set = (name, value) => act("set", { name, value });
     const colorsChanged = list => set("custom_colors", list);
     return [el("div", { class: "effects" },
-      el("div", { class: tour === 2 ? "hint" : "" }, Object.entries(MODES).map(([m, [name, about]]) =>
-        el("button", { type: "button", class: "mode", "aria-pressed": s.mode === m, onclick: () => set("mode", m) }, el("b", {}, name), el("span", {}, about)))),
+      el("div", { class: "modes" + (tour === 2 ? " hint" : ""), "data-scroll": "" }, Object.entries(GROUPS).map(([group, modes]) => el("div", {}, el("h3", {}, group), modes.map(m =>
+        el("button", { type: "button", class: "mode", "aria-pressed": s.mode === m, onclick: () => set("mode", m) }, el("b", {}, MODES[m][0]), el("span", {}, MODES[m][1])))))),
       el("div", { "data-scroll": "" }, el("div", { class: "sliders" }, names.map(slider)), FOLLOWS[s.mode] && el("div", { class: "follows" },
         S.live && el("p", { class: "warn" }, S.live), el("p", { class: "dim" }, FOLLOWS[s.mode]))),
-      s.mode === "screen" ? el("div", { "data-scroll": "" }, el("div", { class: "stack" }, el("h3", {}, "Colors"), el("p", { class: "dim" }, "They come from your screen."), levels(), resetLink())) :
+      OWN[s.mode] ? el("div", { "data-scroll": "" }, el("div", { class: "stack" }, el("h3", {}, "Colors"), el("p", { class: "dim" }, OWN[s.mode]), levels(), resetLink())) :
       el("div", { "data-scroll": "" }, el("h3", {}, "Colors"),
         el("div", { class: "palettes" }, [...Object.entries(S.palettes), ["custom", s.custom_colors]].map(([name, stops]) => {
           const strip = el("i"); strip.style.background = stops.length > 1 ? `linear-gradient(to right, ${stops.join(",")})` : stops[0];
@@ -203,9 +210,9 @@ function effectsPanel() {
           onchange: e => { const list = [...S.settings.custom_colors]; list[i] = e.target.value; colorsChanged(list); } })),
           button("+", () => colorsChanged([...S.settings.custom_colors, "#ffffff"]), "", { "aria-label": "Add a color" }),
           s.custom_colors.length > 1 && button("\u2212", () => colorsChanged(S.settings.custom_colors.slice(0, -1)), "", { "aria-label": "Remove the last color" })),
-        el("div", { class: "two" }, [["drift", "Drift slowly"], ["alternate", "Take turns"]].map(([m, name]) =>
+        !GROUPS.Calm.includes(s.mode) && el("div", { class: "two" }, [["drift", "Drift slowly"], ["alternate", "Take turns"]].map(([m, name]) =>
           button(name, () => set("color_mode", m), "", { "aria-pressed": s.color_mode === m }))),
-        el("div", { class: "stack" }, s.color_mode === "drift" && [slider("color_drift"), ["shot", "surge"].includes(s.mode) && slider("tail_shift")], levels()), resetLink())),
+        el("div", { class: "stack" }, s.color_mode === "drift" && !GROUPS.Calm.includes(s.mode) && [slider("color_drift"), ["shot", "surge"].includes(s.mode) && slider("tail_shift")], levels()), resetLink())),
     ];
   });
 }

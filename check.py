@@ -4,6 +4,7 @@
 Uses simulated devices, and pretend OpenRGB and Hue connections that speak the real protocols.
 """
 import atexit
+import itertools
 import json
 import math
 import os
@@ -22,6 +23,7 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import blocking
+import calm
 import desktop
 import effects as E
 import hue
@@ -90,7 +92,7 @@ def check_effects(setups=None):
         for start, end in ways:
             h.route(start=start, end=end)
             scene = h.scene
-            for mode in E.MODE_NAMES:
+            for mode in [*E.MODES, "screen"]:
                 for curve in (1.0, 2.5):
                     s = E.Settings({"mode": mode, "curve": curve, "surge_curve": curve})
                     peak = {}
@@ -105,6 +107,130 @@ def check_effects(setups=None):
                     dark = [i for i, v in peak.items() if v <= 0.35 and low <= scene.places[i].x <= high]
                     assert not dark, (name, mode, start, end, dark)
         h.close()
+
+
+def check_calm(mode):
+    """A calm effect never flashes or goes dark, at any setting and on every setup, and does what it promises."""
+    spec = calm.EFFECTS[mode].SETTINGS
+    corners = [{}] + [dict(zip(spec, ends)) for ends in itertools.product(*((v[1], v[2]) for v in spec.values()))]
+    for name in sim.SETUPS:
+        h = open_hub(lambda x, n=name: sim.Sim(x, n))
+        leds = h.scene.leds
+        for n, corner in enumerate(corners):
+            for colors in (["#ff0000", "#00ff00", "#0000ff"], ["#ffffff", "#0000ff"])[:1 if n else 2]:
+                s = E.Settings({"mode": mode, "palette": "custom", "custom_colors": colors, "color_mode": "alternate", **corner})
+                length = 60 * getattr(s, "sunset_minutes")
+                for start, seconds in ((0, 40 if name == "full desk" else 8), (length - 4, 8), (3e6, 5)):
+                    last = None
+                    for i in range(int(seconds * 15)):
+                        now = E.render(h.scene, s, start + i / 15, leds, h.live)
+                        where = name, corner, start + i / 15
+                        assert len(now) == len(leds) and all(0 <= v <= 1 for c in now for v in c), where
+                        assert min((max(c) for c in now), default=1) >= 0.1, ("goes dark", *where)
+                        for a, b in zip(now, last or now):
+                            assert max(abs(x - y) for x, y in zip(a, b)) * 15 <= 0.8, ("too fast", *where, a, b)
+                        last = now
+                # each device is asked for separately, and must show the same picture
+                assert all(E.render(h.scene, s, 77.7, p.leds, h.live) == [c for c, li in zip(E.render(h.scene, s, 77.7, leds, h.live), leds)
+                                                                         if li.place is p] for p in h.scene.places.values()), name
+        h.close()
+    h = open_hub(sim.Sim)
+    s, keys = E.Settings({"mode": mode}), next(p for p in h.scene.places.values() if p.unit.kind == "keyboard").leds
+    look = lambda t, leds=keys, **own: E.render(h.scene, E.Settings({**s.dump(), **own}), t, leds, h.live)  # noqa: E731
+    bright = lambda t, leds=keys, **own: [max(c) for c in look(t, leds, **own)]  # noqa: E731
+    small = [li for p in h.scene.places.values() if not p.long for li in p.leds]
+    for _way in range(2):
+        globals()["promise_" + mode](h.scene, look, bright, keys, small)
+        h.route(start=h.scene.end.id, end=h.scene.start.id)  # and from right to left
+        keys = next(p for p in h.scene.places.values() if p.unit.kind == "keyboard").leds
+        small = [li for p in h.scene.places.values() if not p.long for li in p.leds]
+    h.close()
+
+
+def check_fade():
+    """Changing a calm effect, also by dragging a slider, never makes the lights jump; a lively one answers at once."""
+    h = open_hub(sim.Sim)
+    app, leds, clock = App(h, "full desk"), h.scene.leds, [100.0]
+    real, time.perf_counter = time.perf_counter, lambda: clock[0]
+    try:
+        app.do("set", {"name": "mode", "value": "drift"})
+        clock[0] += 50
+        last = h.show(h.scene, leds, clock[0])
+        steps = [("drift_speed", 0.5 + i / 10) for i in range(20)] + [("mode", m) for m in ("breathe", "embers", "tide", "sunset", "drift")] + [("palette", "fire")]
+        for name, value in steps:
+            app.do("set", {"name": name, "value": value})
+            for i in range(2 if name == "drift_speed" else 120):
+                clock[0] += 0.025
+                now = h.show(h.scene, leds, clock[0])
+                worst = max(abs(x - y) for a, b in zip(now, last) for x, y in zip(a, b))
+                assert worst < 0.05, (name, value, i, worst)
+                last = now
+        assert now == E.render(h.scene, h.settings, h.clock.at(clock[0]), leds), "still fading"
+        app.do("set", {"name": "drift_width", "value": 40})
+        app.do("set", {"name": "mode", "value": "pulse"})
+        assert h.show(h.scene, leds, clock[0]) == E.render(h.scene, h.settings, h.clock.at(clock[0]), leds)
+    finally:
+        time.perf_counter = real
+        app.close()
+
+
+def promise_drift(scene, look, _bright, keys, _small):
+    """The picture moves along the route at the chosen speed; at speed 0 it stands still."""
+    assert look(5, drift_speed=0) == look(5000, drift_speed=0)
+    assert len(set(look(5, drift_speed=0))) > 10, "a still desk still shows its bands"
+    row = sorted((li for li in keys if abs(li.y - keys[0].y) < 0.1), key=lambda li: li.u)
+    a, b = row[0], next(li for li in row if li.u >= row[0].u + 6)
+    then = look(20, [a], drift_speed=0.5)[0]
+    later = look(20 + (b.u - a.u) / 0.5, [b], drift_speed=0.5)[0]
+    assert max(abs(x - y) for x, y in zip(then, later)) < 0.02, (then, later)
+    assert max(abs(x - y) for p, q in zip(look(20), look(40)) for x, y in zip(p, q)) > 0.1, "it moves"
+
+
+def promise_breathe(scene, look, bright, _keys, _small):
+    """Everything together, in the chosen rhythm."""
+    levels = [bright(20 + i / 4, scene.leds) for i in range(40)]
+    assert all(max(v) - min(v) < 0.02 for v in levels), "not together"
+    line = [v[0] for v in levels]
+    assert max(line) > 0.85 and 0.3 < min(line) / max(line) < 0.5, line  # depth 60%
+    ups = [a < b for a, b in zip(line, line[1:] + line[:1])]
+    assert sum(a != b for a, b in zip(ups, ups[1:] + ups[:1])) == 2, "one breath in 10 seconds"
+
+
+def promise_embers(_scene, look, bright, keys, small):
+    """A few keys glow, each in its own time. Everything else is steady, and all of it is warm."""
+    frames = [bright(20 + i / 2) for i in range(80)]
+    shares = [sum(v > 0.5 for v in f) / len(f) for f in frames]
+    assert 0.03 < min(shares) and max(shares) < 0.45, shares
+    assert sum(max(f[k] for f in frames) > 0.5 for k in range(len(keys))) > 0.6 * len(keys), "always the same keys"
+    few, many = (sum(sum(v > 0.5 for v in bright(20 + i, embers_amount=a)) for i in range(30)) for a in (0.05, 0.6))
+    assert many > 3 * few, (few, many)
+    steady = [bright(20 + i, small) for i in range(40)]
+    assert all(max(v) - min(v) < 0.15 for v in zip(*steady)), "a lamp is not steady"
+    assert all(r >= g >= b for t in (0, 33) for r, g, b in look(t) + look(t, small)), "not warm"
+
+
+def promise_tide(scene, _look, bright, keys, _small):
+    """The glow goes over, rests, and comes back the same way."""
+    middle = lambda t: sum(v ** 4 * li.u for v, li in zip(bright(t, scene.leds), scene.leds)) / sum(v ** 4 for v in bright(t, scene.leds))  # noqa: E731
+    line = [middle(i / 2) for i in range(160)]
+    turns = [b for a, b, c in zip(line, line[1:], line[2:]) if (b - a) * (c - b) < -1e-9 and abs(b - a) + abs(c - b) > 0.02]
+    assert max(line) - min(line) > 8, (min(line), max(line))
+    assert line.index(max(line[:60])) > line.index(min(line[:60])), "it starts at the start of the route"
+    far = line.index(max(line))
+    assert min(line[far:]) < min(line) + 3, "it never comes back"
+    assert len(turns) < 14, turns
+    assert max(max(bright(i / 2)) for i in range(80)) > 0.75
+
+
+def promise_sunset(scene, look, _bright, _keys, _small):
+    """Warm white, orange, dim red, and then nothing changes any more."""
+    first, half, last = (look(t * 60, scene.leds)[0] for t in (0, 15, 30))
+    assert first[0] > 0.9 and first[2] > 0.35 and first[0] > first[1] > first[2], first
+    assert half[0] > 0.4 and half[0] > 1.5 * half[1] > 2 * half[2], half
+    assert abs(max(last) - 0.2) < 0.02 and last[1] < 0.25 * last[0] and last[2] < 0.1 * last[0], last
+    assert look(30 * 60, scene.leds) == look(90 * 60, scene.leds)
+    line = [max(look(i * 30, scene.leds)[0]) for i in range(61)]
+    assert all(b <= a + 1e-6 for a, b in zip(line, line[1:])), "it gets brighter again"
 
 
 def check_pulse():
@@ -853,7 +979,7 @@ def run(job):
     """One test, in its own process."""
     name, args = job
     began = time.perf_counter()
-    title = " ".join([name[6:].replace("_", " "), *(f"({a[0]})" for a in args)])
+    title = " ".join([name[6:].replace("_", " "), *(f"({a if isinstance(a, str) else a[0]})" for a in args)])
     try:
         globals()[name](*args)
         return True, f"ok      {title}  ({time.perf_counter() - began:.1f} s)"
@@ -866,8 +992,9 @@ def run(job):
 
 if __name__ == "__main__":
     jobs = [("check_effects", ([setup],)) for setup in sim.SETUPS]
-    jobs += [(n, ()) for n in list(globals()) if n.startswith("check_") and n != "check_effects"]
-    jobs = [job for job in jobs if not sys.argv[1:] or any(word in job[0] for word in sys.argv[1:])]
+    jobs += [(n, ()) for n in list(globals()) if n.startswith("check_") and n not in ("check_effects", "check_calm")]
+    jobs += [("check_calm", (mode,)) for mode in calm.EFFECTS]
+    jobs = [job for job in jobs if not sys.argv[1:] or any(word in f"{job[0]} {job[1]}" for word in sys.argv[1:])]
     good = True
     with ProcessPoolExecutor(min(8, max(2, (os.cpu_count() or 2) // 2))) as pool:
         for passed, line in pool.map(run, jobs):

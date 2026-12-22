@@ -1,4 +1,4 @@
-"""The effects: Shot, Surge, Pulse and Screen, for any set of devices.
+"""The effects: Shot, Surge, Pulse and Screen, and the calm ones in calm/, for any set of devices.
 
 Nothing here knows a brand or a model. Each effect only looks at where each light is and at the route:
 the device it starts from and the device it ends at. Everything is worked out from the clock, so every
@@ -7,6 +7,7 @@ Distances are in keys (see shapes.py).
 """
 import math
 
+import calm
 from shapes import TAU, WIDE, turned
 
 PALETTES = {
@@ -38,7 +39,9 @@ SPECS = {
     "screen_calm": (0.15, 0.0, 1.0, 0.05, "Screen"),
     "screen_boost": (1.5, 1.0, 2.5, 0.1, "Screen"),
 }
-MODE_NAMES = ["shot", "surge", "pulse", "screen"]
+for _name, _effect in calm.EFFECTS.items():
+    SPECS.update({setting: (*spec, _name.capitalize()) for setting, spec in _effect.SETTINGS.items()})
+MODE_NAMES = ["shot", "surge", "pulse", "screen", *calm.EFFECTS]
 CHOICES = {
     "mode": ("shot", MODE_NAMES),
     "palette": ("plasma", [*PALETTES, "custom"]),
@@ -507,6 +510,8 @@ def render(scene, s, t, leds, live=None):
         return []
     if s.mode == "screen":
         return screen(scene, s, leds, live)
+    if s.mode in calm.EFFECTS:
+        return calm.EFFECTS[s.mode].colors(scene, s, max(0.0, t), leds, Palette(s))
     parts, current = MODES[s.mode](scene, s, max(0.0, t), Palette(s), live)
     parts.append(Glow(0, None, current, AMBIENT * (0.75 + 0.25 * math.sin(TAU * t / 7))))
     acc = [[0.0, 0.0, 0.0] for _ in leds]

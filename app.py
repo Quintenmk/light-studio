@@ -6,6 +6,7 @@ import threading
 import time
 
 import blocking
+import calm
 import desktop
 import effects as E
 import hue
@@ -87,7 +88,7 @@ class App:
         """The version of the state these colors belong to, and one color per light."""
         hub, scene = self.hub, self.scene()
         s, out = hub.settings, []
-        for led, color in zip(scene.leds, E.render(scene, s, hub.clock.at(time.perf_counter()), scene.leds, hub.live)):
+        for led, color in zip(scene.leds, hub.show(scene, scene.leds, time.perf_counter())):
             unit = led.place.unit
             rgb = tuple(round(255 * v * s.hue_brightness) for v in color) if unit.id.startswith("hue|") else \
                 E.to_led(color, s, unit.gamma)
@@ -196,6 +197,8 @@ class App:
 
     def do_set(self, name, value):
         s = self.hub.settings
+        if name not in ("brightness", "hue_brightness"):
+            self.hub.keep((value if name == "mode" else s.mode) in calm.EFFECTS)
         s.load({**s.dump(), name: value})
         if name == "mode":
             self.hub.clock.restart()

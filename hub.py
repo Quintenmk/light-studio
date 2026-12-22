@@ -15,6 +15,8 @@ FILE = paths.DATA / "studio.json"
 MINE = {"keyboard", "mouse", "mouse mat", "headset", "headset stand", "light", "keypad", "led strip", "speaker",
         "gamepad", "microphone"}  # on from the start; parts inside the PC wait until you tick them
 
+FADE = 2.5  # seconds a calm effect takes to change into what you choose
+
 
 class Clock:
     def __init__(self):
@@ -93,6 +95,7 @@ class Hub:
         self.live = live or Live()
         self.lit, self.identify, self.probe = False, {}, None
         self.exclusive, self._claim = exclusive, None
+        self.before = {}, 0.0  # what was shown when a calm effect was changed, and when that was
         self.sources = [make(self) for make in sources]
 
     # ---- what the sources ask ----
@@ -121,11 +124,25 @@ class Hub:
             else:
                 out.append((unit, [(0.0, 0.0, 0.0)] * unit.count))
         if leds:
-            lit = effects.render(scene, s, self.clock.at(now + ahead), leds, self.live)
+            lit = self.show(scene, leds, now, ahead)
             for at, first in parts:
                 unit = out[at][0]
                 out[at] = unit, lit[first:first + unit.count]
         return out
+
+    def show(self, scene, leds, now, ahead=0.0):
+        """The effect as it looks now. After a change to a calm one, it fades over from what was there."""
+        lit, (old, since) = effects.render(scene, self.settings, self.clock.at(now + ahead), leds, self.live), self.before
+        part = max(0.0, now - since) / FADE
+        if not old or part >= 1:
+            return lit
+        part = 1 - (1 - part) ** 2  # starts at once, so the lights follow while you drag a slider
+        return [effects.mix(old.get(led, color), color, part) for led, color in zip(leds, lit)]
+
+    def keep(self, calm):
+        """The effect is about to change. If it becomes a calm one, remember what is shown now."""
+        now = time.perf_counter()
+        self.before = ({}, 0.0) if not calm else ( dict(zip(self.scene.leds, self.show(self.scene, self.scene.leds, now))), now)
 
     def leds(self, unit, colors):
         return [effects.to_led(c, self.settings, unit.gamma) for c in colors]
