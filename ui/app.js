@@ -1,7 +1,7 @@
 // The screens: Menu, Your lights (first check) and one environment, with Effects and Settings below the desk.
 "use strict";
 
-const KEY = new URLSearchParams(location.search).get("key"), PAGE = Math.random().toString(36).slice(2);
+const SECRET = new URLSearchParams(location.search).get("key"), PAGE = Math.random().toString(36).slice(2);
 const $ = id => document.getElementById(id);
 const MODES = { shot: ["Shot", "Fires across the desk"], surge: ["Surge", "A wave from side to side"], pulse: ["Pulse", "A ring from the middle"],
   screen: ["Screen", "The colors on your screen"], drift: ["Drift", "Soft bands of color"], breathe: ["Breathe", "Brighter and dimmer"],
@@ -25,7 +25,7 @@ const FINE = ["drift_speed", "tide_speed"]; // most of the slider is for the slo
 const KIND = { "led strip": "LED strip", "drive": "Drive", "other": "Something else", "memory": "Memory (RAM)" };
 const kindName = k => KIND[k] || k[0].toUpperCase() + k.slice(1);
 const TOUR = [
-  ["Put everything in its place", "Drag each device to where it stands on your desk. It clicks onto the grid, and a line shows when it is level with another one. Need to rotate it? Click it, then Turn."],
+  ["Put everything in its place", "Pick up each device and put it where it stands on your real desk. It glides onto the grid when you let go. Scroll while you hold it to turn it. Drag beside things to look around."],
   ["Check who is who", "Click a device and press Blink. The real one flashes, so you know it is the right one."],
   ["Pick an effect", "Choose one below and play with the sliders. The preview shows it right away."],
   ["Turn on the lights", "Press Start lights. You can keep changing everything while they run."],
@@ -50,7 +50,7 @@ const button = (text, onclick, cls = "", more = {}) => el("button", { type: "but
 async function act(action, args = {}) {
   let answer;
   try {
-    const reply = await fetch("/do", { method: "POST", headers: { "X-Key": KEY }, body: JSON.stringify({ action, ...args }) });
+    const reply = await fetch("/do", { method: "POST", headers: { "X-Key": SECRET }, body: JSON.stringify({ action, ...args }) });
     answer = await reply.json();
   } catch { answer = { error: "Light Studio does not answer." }; }
   if (answer.error) toast(answer.error);
@@ -174,8 +174,9 @@ function environment() {
     S.lit ? `On, ${n} device${n === 1 ? "" : "s"}` : "Preview only");
   for (const [id, name] of [["barEffects", "effects"], ["barSettings", "settings"]]) $(id).setAttribute("aria-selected", bar === name);
   bar === "effects" ? effectsPanel() : settingsPanel();
-  if (picked && !onDesk().some(d => d.id === picked)) picked = null;
-  tools(); tourCard(); drawn = view;
+  syncRoom();
+  if (picked && !onDesk().some(d => d.id === picked) && !(room3 && room3.objects.has(picked))) picked = null;
+  room3 ? toolsRoom() : tools(); tourCard(); drawn = view;
 }
 
 // ---- effects ----
@@ -238,7 +239,7 @@ function toggle(d) {
 function devicesPart() {
   return [el("div", { class: "row" }, el("h2", {}, "Devices"), button("Search again", () => act("search"), "push", { disabled: S.searching }),
     S.strips.length > 0 && button("Add an LED strip", addStrip),
-    button("Arrange for me", async () => { if (await ask({ title: "Arrange everything again?", text: "Every device goes back to its usual place.", ok: "Arrange" })) { remember(); act("arrange"); } })),
+    button("Arrange for me", async () => { if (await ask({ title: "Arrange everything again?", text: "Everything goes back to its usual place.", ok: "Arrange" })) { if (!room3) remember(); act("arrange"); } })),
   S.devices.length ? null : el("p", { class: "dim" }, S.searching ? "Searching..." : "No lights found."),
   el("div", { class: "devs" }, S.devices.map(d => el("article", { class: "dev" + (d.on ? "" : " isoff") }, el("canvas", { "data-dev": d.id }),
     button("", () => { detail = picked = d.id; render(); }, "open", { "aria-label": `Open ${d.name}` }),
@@ -330,7 +331,7 @@ function tourCard() {
 
 // ---- the desk ----
 const deskCanvas = $("desk");
-function half(d) { return d.turn % 2 ? [d.size[1] / 2, d.size[0] / 2] : [d.size[0] / 2, d.size[1] / 2]; }
+function half(d) { const c = Math.abs(Math.cos(d.turn * Math.PI / 2)), s = Math.abs(Math.sin(d.turn * Math.PI / 2)), [w, h] = d.size; return [(w * c + h * s) / 2, (w * s + h * c) / 2]; }
 function bounds(list) {
   let b = [Infinity, Infinity, -Infinity, -Infinity];
   for (const d of list) { const [w, h] = half(d); b = [Math.min(b[0], d.x - w), Math.min(b[1], d.y - h), Math.max(b[2], d.x + w), Math.max(b[3], d.y + h)]; }
@@ -422,9 +423,10 @@ function undo() {
   nudged = null;
   while (before.length) { const [name, places] = before.pop(); if (name === S.current) return act("place", { places }); }
 }
-const turn = id => { remember(); act("turn", { id }); };
+const turn = id => { if (room3) return nudgeRoom(id, 0, 0, rad(-45)); remember(); act("turn", { id }); };
 addEventListener("keydown", e => {
   if (!S || view !== "env" || $("dialog").open || S.example.length || /INPUT|SELECT/.test(e.target.tagName)) return;
+  if (room3) { if (!document.querySelector(".menu") && keyRoom(e)) e.preventDefault(); return; }
   if (e.ctrlKey && e.key.toLowerCase() === "z") { e.preventDefault(); undo(); return; }
   const way = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key], d = picked && device(picked);
   if (!way || !d || document.querySelector(".menu")) return;
@@ -466,10 +468,11 @@ function tools() {
 }
 
 // ---- every frame ----
-function frame() {
+function frame(now) {
   requestAnimationFrame(frame);
   if (!S) return;
-  if (view === "env") {
+  if (view === "env" && room3) frameRoom(now);
+  else if (view === "env") {
     const list = onDesk().map(d => drag && drag.moved && d.id === drag.id ? { ...d, x: drag.x, y: drag.y } : d);
     if (!drag) { // glide to a view of everything; stand still while something is dragged
       const aside = tour === null ? 0 : 330, goal = fit(deskCanvas.clientWidth - aside, deskCanvas.clientHeight, list); goal.x -= aside / 2 / goal.k; // room for the steps
@@ -501,7 +504,7 @@ $("envName").addEventListener("click", () => menu($("envName"), [
 
 const cover = text => { $("gone").hidden = !text; if (text) $("gone").firstElementChild.textContent = text; };
 const CLOSED = "Light Studio is closed.";
-const stream = new EventSource(`/events?key=${encodeURIComponent(KEY)}&page=${PAGE}`);
+const stream = new EventSource(`/events?key=${encodeURIComponent(SECRET)}&page=${PAGE}`);
 stream.addEventListener("state", e => {
   S = JSON.parse(e.data);
   cover("");
@@ -520,4 +523,4 @@ stream.onopen = () => { clearTimeout(lost); lost = null; if (document.hidden) wa
 stream.addEventListener("bye", () => { stream.close(); cover(CLOSED); window.close(); });
 stream.addEventListener("trouble", e => cover(JSON.parse(e.data)));
 document.addEventListener("visibilitychange", watch);
-frame();
+addEventListener("load", () => requestAnimationFrame(frame)); // desk3d.js comes after this file

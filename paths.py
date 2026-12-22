@@ -59,7 +59,7 @@ def write_json(path, data):
 
 def earlier(name):
     """The newest copy of a data file that an earlier version left behind."""
-    for file in (HERE.parent / "v6" / "data" / name, HERE.parent / "v5" / "data" / name, find(name)):
+    for file in (HERE.parent / "v7" / "data" / name, HERE.parent / "v6" / "data" / name, HERE.parent / "v5" / "data" / name, find(name)):
         data = read_json(file) if file else None
         if data:
             return data
@@ -68,7 +68,7 @@ def earlier(name):
 
 def versions():
     """Earlier versions of Light Studio on this PC: name -> its program."""
-    places = {"6": HERE.parent / "v6" / "light_studio.py", "5": HERE.parent / "v5" / "light_studio.py",
+    places = {"7": HERE.parent / "v7" / "light_studio.py", "6": HERE.parent / "v6" / "light_studio.py", "5": HERE.parent / "v5" / "light_studio.py",
               "4": HERE.parents[1] / "light_studio.py"}
     return {v: file for v, file in places.items() if file.exists() and
             (v != "4" or (file.parent / "light_show.py").exists())}

@@ -15,9 +15,12 @@ from urllib.parse import parse_qs, urlparse
 import desktop
 import paths
 
-# The page as it was when this program started: an update while it runs may not change only half of it
-PAGE = {file.name: file.read_bytes() for file in (paths.HERE / "ui").iterdir() if file.is_file()}
 TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml"}
+# The page as it was when this program started: an update while it runs may not change only half of it
+PAGE = {file.relative_to(paths.HERE / "ui").as_posix(): file.read_bytes() for file in (paths.HERE / "ui").rglob("*")
+        if file.suffix in TYPES}
+MINE = paths.DATA / "pictures.js"  # pictures from your own photos, like stickers on your PC; they never leave this PC
+PAGE["3d/pictures.js"] = MINE.read_bytes() if MINE.exists() else b""
 FPS = 30
 HELLO = b"Light Studio"
 
@@ -120,7 +123,7 @@ class Server(ThreadingHTTPServer):
 
 class Window:
     """The page, the window that shows it, and the icon next to the clock."""
-    TITLE = "Light Studio 7"  # the same as in ui/index.html
+    TITLE = "Light Studio 8"  # the same as in ui/index.html
 
     def __init__(self, app, folder):
         self.app, self.folder = app, folder

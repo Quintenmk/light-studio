@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Light Studio 7</title>
+<title>Light Studio 8</title>
 <link rel="icon" href="/icon.svg">
 <link rel="stylesheet" href="/style.css">
 </head>
@@ -18,7 +18,11 @@
     <button id="go" class="primary go"></button>
   </header>
   <section id="stage" class="stage">
-    <canvas id="desk"></canvas>
+    <canvas id="desk" hidden></canvas>
+    <canvas id="room" aria-label="Your desk in 3D. Drag things to move them, drag beside them to look around, scroll to zoom." hidden></canvas>
+    <div id="names" class="names" hidden></div>
+    <div id="views" class="views" hidden></div>
+    <div id="sky" class="sky" hidden></div>
     <div id="tools" class="tools" hidden></div>
     <div id="tour" class="tour" hidden></div>
   </section>
@@ -32,6 +36,29 @@
 <div id="toast" class="toast" role="alert" hidden></div>
 <dialog id="dialog"></dialog>
 <script src="/draw.js"></script>
+<script src="/3d/vendor/cannon-es.js"></script>
+<script src="/3d/engine.js"></script>
+<script src="/3d/kit.js"></script>
+<script src="/3d/screens.js"></script>
+<script src="/3d/pictures.js"></script>
+<script src="/3d/products/room.js"></script>
+<script src="/3d/products/beanbag.js"></script>
+<script src="/3d/products/desk.js"></script>
+<script src="/3d/products/monitor.js"></script>
+<script src="/3d/products/camera.js"></script>
+<script src="/3d/products/hue.js"></script>
+<script src="/3d/products/keyboard.js"></script>
+<script src="/3d/products/mouse.js"></script>
+<script src="/3d/products/mic.js"></script>
+<script src="/3d/products/stand.js"></script>
+<script src="/3d/products/pc.js"></script>
+<script src="/3d/products/chair.js"></script>
+<script src="/3d/products/device.js"></script>
+<script src="/3d/sky.js"></script>
+<script src="/3d/bodies.js"></script>
+<script src="/3d/physics.js"></script>
+<script src="/3d/room3d.js"></script>
 <script src="/app.js"></script>
+<script src="/desk3d.js"></script>
 </body>
 </html>

@@ -43,9 +43,11 @@ class Unit:
 
 
 def turned(dx, dy, quarter):
-    for _ in range(quarter % 4):
+    """quarter: how many quarter turns; it can also be in between."""
+    for _ in range(int(quarter % 4)):
         dx, dy = -dy, dx
-    return dx, dy
+    rest = quarter % 1 * TAU / 4
+    return (dx * math.cos(rest) - dy * math.sin(rest), dx * math.sin(rest) + dy * math.cos(rest)) if rest else (dx, dy)
 
 
 # ---- a first guess at where things stand -----------------------------------------------
@@ -61,7 +63,7 @@ def usual_spot(unit):
     if unit.kind in ("led strip", "light"):
         return [MIDDLE[0], -3.0]
     if unit.kind in LEFT:
-        return [-4.0, 3.4]
+        return [-6.0, 3.4]
     if unit.kind in INSIDE:
         return [28.0, 1.0]
     return [21.0, 3.6]  # mouse, mouse mat, keypad and anything unknown
@@ -69,6 +71,9 @@ def usual_spot(unit):
 
 def box(unit, turn=0):
     w, d = unit.size
+    if turn % 1:  # at an angle it needs more room
+        c, s = abs(math.cos(turn * TAU / 4)), abs(math.sin(turn * TAU / 4))
+        return (w * c + d * s) / 2, (w * s + d * c) / 2
     return (d / 2, w / 2) if turn % 2 else (w / 2, d / 2)
 
 

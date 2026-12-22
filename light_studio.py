@@ -1,4 +1,4 @@
-"""Light Studio 7: one light show over any set of devices.
+"""Light Studio 8: one light show over any set of devices.
 
     pythonw light_studio.py                     your own lights
     pythonw light_studio.py --background        no window: lights on, and an icon next to the clock
@@ -48,6 +48,8 @@ def main():
     folder = Path(tempfile.mkdtemp(prefix="light-studio-demo-")) if options.demo else paths.DATA
     write_down_errors(folder)
     if options.demo:
+        if (paths.DATA / "room.json").exists():  # simulated devices in your own room
+            shutil.copy(paths.DATA / "room.json", folder)
         hub = Hub(Store(folder / "studio.json", old=dict), [lambda h: sim.Sim(h, options.demo, delay=0.3)], exclusive=False)
     else:
         if Window.already_open(folder, show=not options.background):

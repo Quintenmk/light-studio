@@ -43,6 +43,9 @@ def thing(kind, *zones):
 
 SETUPS = {
     "full desk": lambda: [stand(), keyboard(), mouse(), lamp("1", 1), lamp("2", 17)],
+    "real models": lambda: [keyboard(name="SteelSeries Apex Pro TKL"), mouse(name="Razer Basilisk V3", usb="1532:0099"),
+                            make("1", "Corsair ST100 RGB", "headset stand", [("Base", 8, None), ("Logo", 1, None)]),
+                            lamp("1", 0, "Hue Play"), lamp("2", 20, "Hue Play")],
     "no lights": lambda: [],
     "only a keyboard": lambda: [keyboard()],
     "only a mouse": lambda: [mouse()],

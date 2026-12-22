@@ -30,6 +30,7 @@ import hue
 import models
 import orgb
 import paths
+import room
 import sim
 from app import App
 from hub import Hub, Store
@@ -266,6 +267,67 @@ def check_grid():
     h.close()
 
 
+def check_room():
+    """Everything keeps its exact place in the 3D room, and the effects follow it, also at an angle."""
+    for x, y, turn in ((9.5, 3.5, 0), (-4, 3, 1), (22, -3, 3)):  # there and back
+        there = room.pose({"x": x, "y": y, "turn": turn})
+        assert room.place(**there) == {"x": x, "y": y, "turn": turn}, (x, y, turn, there)
+    saved = store()
+    h = open_hub(lambda x: sim.Sim(x, "real models"), saved=saved)
+    app = App(h, "real models")
+    state = app.state()
+    assert [d["product"] for d in sorted(state["devices"], key=lambda d: d["name"])] == ["stand", "hue", "hue", "mouse", "keyboard"]
+    uid = next(d["id"] for d in state["devices"] if d["product"] == "keyboard")
+    s, before = E.Settings({"mode": "drift", "drift_speed": 0}), h.scene.places[uid]
+    first = E.render(h.scene, s, 0, before.leds)
+    half = math.pi / 8  # turned 45 degrees to the left, and lifted onto something
+    app.do("put", {"poses": [[uid, [30.0, 4.0, 40.0], [0, math.sin(half), 0, math.cos(half)]], ["monitor", [1, 0, 20], [0, 0, 0, 2]]]})
+    now = h.scene.places[uid]
+    assert abs(now.x - (30 - room.ZERO[0]) / room.KEY) < 0.01 and E.render(h.scene, s, 0, now.leds) != first
+    a, b, c, d = before.leds[0], before.leds[-1], now.leds[0], now.leds[-1]
+    assert abs(math.hypot(a.x - b.x, a.y - b.y) - math.hypot(c.x - d.x, c.y - d.y)) < 1e-3, "a turned device changed its shape"
+    turned = math.atan2(b.y - a.y, b.x - a.x) - math.atan2(d.y - c.y, d.x - c.x)
+    assert abs(turned % math.tau - math.pi / 4) < 0.01, "it turned the other way"
+    mine = next(x for x in app.state()["devices"] if x["id"] == uid)
+    assert mine["at"] == [30.0, 4.0, 40.0] and next(t for t in app.state()["room"]["things"] if t["id"] == "monitor")["q"] == [0, 0, 0, 1]
+    for wrong in ([uid, [float("nan"), 0, 0], [0, 0, 0, 1]], [uid, [0, 0, 5000], [0, 0, 0, 1]], [uid, [0, 0, 0], [0, 0, 0, 0]]):
+        try:
+            app.do("put", {"poses": [wrong]})
+            raise AssertionError(("accepted", wrong))
+        except ValueError:
+            pass
+    app.do("put", {"poses": [["nobody", [0, 0, 0], [0, 0, 0, 1]]]})
+    moved = h.moved
+    app.do("hour", {"hour": 21.5})
+    app.do("new", {"name": "Evening"})  # a copy, with its own room from now on
+    app.do("put", {"poses": [["monitor", [9, 0, 25], [0, 0, 0, 1]]]})
+    h.units_changed()
+    assert h.scene.places[uid].x == now.x, "a search moved it"
+    app.do("open", {"name": "My desk"})
+    assert h.moved > moved and app.state()["room"]["hour"] == 21.5
+    assert h.store.environment["room"]["things"]["monitor"]["at"] == [1, 0, 20]
+    app.do("turn", {"id": uid})  # by the old way: flat on the desk again
+    assert not h.store.environment["devices"][uid].get("at")
+    app.do("arrange", {})
+    assert h.store.environment["room"]["things"]["monitor"]["at"] != [1, 0, 20]
+    app.close()
+    again = Store(saved.file)
+    assert again.environments["Evening"]["room"]["things"]["monitor"]["at"] == [9, 0, 25]
+    # your own room.json: its things, and its places for devices it knows
+    folder = Path(tempfile.mkdtemp(dir=FOLDER))
+    spots, slant = [[-20, 0, 20], [30, 0, 21]], [0, math.sin(0.35), 0, math.cos(0.35)]
+    paths.write_json(folder / "room.json", {"floor": -80, "things": [{"id": "lamp", "product": "monitor", "at": [0, 0, 9], "q": [0, 0, 0, 1]}],
+                                            "devices": [{"product": "mouse", "at": [45, 0, 70], "q": slant}, *({"product": "hue", "at": at, "q": [0, 0, 0, 1]} for at in spots)]})
+    h = open_hub(lambda x: sim.Sim(x, "real models"), saved=Store(folder / "studio.json", old=dict))
+    app = App(h, "real models")
+    state = app.state()
+    assert state["room"]["floor"] == -80 and [t["id"] for t in state["room"]["things"]] == ["lamp"]
+    assert [d["at"] for d in sorted(state["devices"], key=lambda d: d["name"]) if d["product"] == "hue"] == spots
+    placed = next(d for d in state["devices"] if d["product"] == "mouse")
+    assert abs((placed["turn"] * math.pi / 2 + 0.7) % math.tau) < 0.01 and placed["on"], placed["turn"]
+    app.close()
+
+
 def check_screen():
     """Every light takes the color of its own side of the screen, fades to a new one, and goes dark with it."""
     h, s = open_hub(sim.Sim), E.Settings({"mode": "screen"})
@@ -479,7 +541,7 @@ def check_window():
         except urllib.error.HTTPError as error:
             return error.code, b""
     do = lambda action, **args: json.loads(ask("/do", json.dumps({"action": action, **args}).encode())[1])  # noqa: E731
-    for file in ("/", "/app.js", "/draw.js", "/style.css", "/icon.svg"):
+    for file in ("/", "/app.js", "/draw.js", "/desk3d.js", "/style.css", "/icon.svg", "/3d/engine.js", "/3d/pictures.js", "/3d/products/desk.js"):
         assert ask(file)[0] == 200, file
     assert ask("/../app.py")[0] == 404 and ask("/hub.py")[0] == 404
     assert ask("/do", b"{}", key="wrong")[0] == 403 and ask("/events?key=wrong")[0] == 403

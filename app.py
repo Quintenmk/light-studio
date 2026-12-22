@@ -12,6 +12,7 @@ import effects as E
 import hue
 import models
 import paths
+import room
 import sim
 from shapes import on_grid
 
@@ -109,7 +110,7 @@ class App:
 
     @staticmethod
     def _device(unit, name, spot):
-        return {"id": unit.id, "name": name, "kind": unit.kind, "style": unit.style, "size": unit.size, "grid": unit.grid,
+        return {"id": unit.id, "name": name, "kind": unit.kind, "product": room.product(unit), "gamma": unit.gamma, "style": unit.style, "size": unit.size, "grid": unit.grid,
                 "shape": unit.source_of_shape, "resizable": unit.resizable, "hue": unit.id.startswith("hue|"),
                 "lights": [[round(v, 3) for v in (li.dx, li.dy, li.w, li.h)] + [li.t is not None or li.angle is not None]
                            for li in unit.lights], **spot}
@@ -123,12 +124,14 @@ class App:
             for unit in usable:
                 d = env["devices"].get(unit.id, {})
                 devices.append(self._device(unit, names[unit.id], {
-                    "x": d.get("x") or 0, "y": d.get("y") or 0, "turn": d.get("turn", 0), "on": bool(d.get("on")),
+                    **room.pose(d), "options": room.options(env, unit), "x": d.get("x") or 0, "y": d.get("y") or 0, "turn": d.get("turn", 0), "on": bool(d.get("on")),
                     "new": bool(d.get("new")), "changed": unit.id in hub.store.looks}))
             strips = [{"id": u.id, "name": u.name, "most": u.resizable} for u in units
                       if u.resizable and not u.count]
             h, real = self.hue_source(), scene is not self.example
             return {
+                "room": {"moved": hub.moved, "hour": env["room"].get("hour"), "floor": env["room"].get("floor", room.FLOOR),
+                         "things": [{"id": i, **t} for i, t in env["room"]["things"].items()]},
                 "version": hub.version, "demo": self.demo, "introduced": hub.store.introduced,
                 "searching": self.searching(), "lit": hub.lit, "starting": self.starting,
                 "devices": devices, "strips": strips,
@@ -136,7 +139,8 @@ class App:
                 "messages": [m for m in (self.trouble, *(s.message for s in hub.sources)) if m],
                 "live": hub.live.message(hub.settings.mode), "stay": hub.store.stay, "along": self.along,
                 "order": [p for p in scene.places] if real else [],
-                "example": [] if real else [self._device(p.unit, p.unit.name, {"x": p.x, "y": p.y, "turn": 0, "on": True})
+                "example": [] if real else [self._device(p.unit, p.unit.name, {
+                    **room.pose({"x": p.x, "y": p.y}), "options": {}, "x": p.x, "y": p.y, "turn": 0, "on": True})
                                             for p in scene.places.values()],
                 "environments": [{"name": name, "places": [
                     [i, d["x"], d["y"], d.get("turn", 0)] for i, d in e["devices"].items() if d.get("on") and d.get("x") is not None]}
@@ -214,12 +218,20 @@ class App:
         if math.isfinite(x) and math.isfinite(y):
             self.hub.change(id, x=round(2 * min(80, max(-60, x))) / 2, y=round(2 * min(50, max(-40, y))) / 2)
 
+    def do_put(self, poses):
+        """You moved these in the 3D room: (id, place in centimeters, direction as a quaternion)."""
+        self.hub.put(poses)
+
+    def do_hour(self, hour):
+        """The time of day in the room; None follows the clock of this PC."""
+        self.hub.store.environment["room"]["hour"] = None if hour is None else float(hour) % 24
+
     def do_place(self, places):
         """Put several devices back where they were."""
         for id, x, y, turn in places:
             if id in self.hub.store.environment["devices"]:
                 self.do_move(id, x, y)
-                self.hub.change(id, turn=int(turn) % 4)
+                self.hub.change(id, turn=float(turn) % 4)
 
     def do_turn(self, id):
         self._known(id)

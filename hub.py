@@ -7,6 +7,7 @@ from ctypes import wintypes as W
 import effects
 import models
 import paths
+import room
 from effects import Place, Scene, Settings
 from live import Live
 from shapes import box, make_room, on_grid, usual_spot
@@ -34,7 +35,7 @@ def new_environment():
 
 
 def from_before():
-    """Take over what an earlier version saved: the environments of version 5 and 6, or version 4's settings."""
+    """Take over what an earlier version saved: the environments of version 5 to 7, or version 4's settings."""
     old = paths.earlier("studio.json")
     if old and isinstance(old.get("environments"), dict):
         return {k: old[k] for k in ("environments", "current", "close_apps", "looks", "introduced") if k in old}
@@ -70,6 +71,9 @@ class Store:
                 self.environments[name] = {**new_environment(), **env}
         if not self.environments:
             self.environments["My desk"] = new_environment()
+        for env in self.environments.values():
+            if not isinstance(env.get("room"), dict) or not isinstance(env["room"].get("things"), dict):
+                env["room"] = room.default(file.parent)
         self.current = data.get("current")
         if self.current not in self.environments:
             self.current = next(iter(self.environments))
@@ -95,6 +99,7 @@ class Hub:
         self.live = live or Live()
         self.lit, self.identify, self.probe = False, {}, None
         self.exclusive, self._claim = exclusive, None
+        self.moved = 0  # goes up when things were moved by anything but dragging them in the window
         self.before = {}, 0.0  # what was shown when a calm effect was changed, and when that was
         self.sources = [make(self) for make in sources]
 
@@ -165,6 +170,9 @@ class Hub:
             self._rename(devices, found)
             for unit in found:
                 models.dress(unit, self.store.looks.get(unit.id))
+            if env["room"].get("devices"):
+                room.settle_in(env, found)
+                self.moved += 1
             tidy, first = env.get("tidy"), not env.get("seen_devices")
             taken = []
             # the keyboard first: everything else stands around it. Then what already has a place
@@ -172,10 +180,13 @@ class Hub:
             for unit in order:
                 d = devices.setdefault(unit.id, {})
                 if d.get("name") is None:
-                    d.update(name=unit.name, turn=0, new=not first, on=first and unit.usable and unit.kind in MINE)
+                    d.update(name=unit.name, turn=d.get("turn", 0), new=not first, on=first and unit.usable and unit.kind in MINE)
                 if not unit.usable or not unit.lights:
                     continue
                 turn = d.get("turn", 0)
+                if d.get("at"):  # you put it down yourself
+                    taken.append((d["x"], d["y"], *box(unit, turn)))
+                    continue
                 if unit.kind == "mouse mat":  # lies under the mouse, so it takes no room
                     if d.get("x") is None:
                         d["x"], d["y"] = usual_spot(unit)
@@ -243,8 +254,24 @@ class Hub:
     def change(self, uid, **values):
         """Move, turn or switch one device."""
         with self.lock:
+            if {"x", "y", "turn"} & values.keys() and "at" not in values:  # back on the grid, flat on the desk
+                values |= {"at": None, "q": None}
+                self.moved += 1
             self.store.environment["devices"].setdefault(uid, {}).update(values)
             self.rebuild()
+
+    def put(self, poses):
+        """Where things stand now, after you moved them in the window: (id, place, quaternion)."""
+        with self.lock:
+            env = self.store.environment
+            good = [(uid, room.checked(at, q)) for uid, at, q in poses if uid in env["devices"] or uid in env["room"]["things"]]
+            for uid, now in good:
+                if uid in env["devices"]:
+                    env["devices"][uid].update(now, **room.place(now["at"], now["q"]))
+                else:
+                    env["room"]["things"][uid].update(now)
+            if any(uid in env["devices"] for uid, _ in good):
+                self.rebuild()
 
     def route(self, **values):
         with self.lock:
@@ -264,8 +291,11 @@ class Hub:
     def rearrange(self):
         """Back to the guessed places."""
         with self.lock:
-            for d in self.store.environment["devices"].values():
-                d["x"], d["turn"] = None, 0
+            env = self.store.environment
+            for d in env["devices"].values():
+                d.update(x=None, turn=0, at=None, q=None)
+            env["room"] = {**room.default(self.store.file.parent), "hour": env["room"].get("hour")}
+            self.moved += 1
             self.units_changed()
 
     # ---- environments ----
@@ -275,6 +305,7 @@ class Hub:
             self.store.current = name
             self.settings = Settings(self.store.environment["settings"])
             self.clock.restart()
+            self.moved += 1
             self.units_changed()
 
     def add(self, name):
@@ -297,6 +328,7 @@ class Hub:
                 del self.store.environments[self.store.current]
                 self.store.current = next(iter(self.store.environments))
                 self.settings = Settings(self.store.environment["settings"])
+                self.moved += 1
                 self.units_changed()
                 self.save()
 

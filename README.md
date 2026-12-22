@@ -3,10 +3,10 @@
 One light show across every light on your desk: keyboard, mouse, headset stand, LED strips and
 Philips Hue, moving together. For Windows.
 
-![A desk in Light Studio: a headset stand, keyboard, mouse and two light bars on a grid, in soft purple and pink](docs/desk.jpg)
+![A desk in 3D in Light Studio: a keyboard, mouse, headset stand and two light bars, lit in soft colors in the evening](docs/desk.jpg)
 
-You place your devices on a picture of your desk, and the effects travel across them the way they
-really stand:
+Your desk is a 3D room. Pick up your devices and put them where they really stand, and the effects travel across
+them that way:
 
 - **Shot** charges up at one end of the desk and fires into the other.
 - **Surge** sends a wave from side to side.
@@ -19,6 +19,9 @@ Four calm effects are slow and soft. Speed them up if you want more life, down t
 - **Breathe** makes the whole desk slowly brighter and dimmer.
 - **Embers** lets a few keys at a time glow up and fade, while the lamps stay warm and steady.
 - **Tide** rolls a soft glow over the desk, rests, and rolls it back.
+
+The room follows the time of day, from dawn to night, and everything in it has weight: things land, bump into each
+other and can be stacked.
 
 Save several environments, change everything while the lights run, and unplug a device mid-show
 without stopping the rest. Close the window and the lights stay on: Light Studio waits next to the clock
@@ -52,8 +55,10 @@ are running and closes only those you choose.
 
 Good to know:
 
-- Your desk is a grid of one key per square. Drag a device and it clicks onto the lines; a blue line shows when it is
-  level with another one. The arrow keys move it one square (with Shift: half a square). Ctrl+Z undoes a move.
+- Drag a thing to move it, scroll while you hold it to turn it, and drag beside things to look around. What you let go
+  glides onto a grid of one key per square, or level with something close by; hold Alt to put it down freely. The arrow
+  keys move it one square (with Shift: half a square). Ctrl+Z undoes a move.
+- The slider at the top right shows the room at any time of day. It only changes the picture, not your lights.
 - Under Settings, General you choose whether the lights stay on when the window closes, and whether they turn on
   when Windows starts.
 - Screen follows the main screen, upright only. Copy-protected video can show up as black, so the lights stay dark.
@@ -92,7 +97,9 @@ nothing.
 | File | What it does |
 |---|---|
 | `light_studio.py`, `web.py`, `app.py` | Starting, the window, and what its buttons do |
-| `ui/` | The page: screens (`app.js`), device drawings (`draw.js`), looks (`style.css`) |
+| `ui/` | The page: screens (`app.js`), the 3D desk in it (`desk3d.js`), flat device drawings (`draw.js`), looks (`style.css`) |
+| `ui/3d/` | The 3D room: drawing (`engine.js`, `room3d.js`), day and night (`sky.js`), weights and shapes (`bodies.js`), moving (`physics.js`), and a file for each product |
+| `room.py` | Where everything stands in the room, and how that belongs to the effects |
 | `models.py`, `shapes.py` | What devices look like, and where they stand |
 | `hub.py` | Saved environments, and which device shows what |
 | `effects.py`, `calm/` | The effects, for lights in any arrangement; the calm ones have a file each |
@@ -102,10 +109,14 @@ nothing.
 | `blocking.py` | Other lighting apps, and closing the ones you choose |
 | `sim.py`, `check.py` | Simulated devices and tests |
 
-`python check.py` tests every scenario without touching a light; `python check.py screen hue` runs only those.
+`python check.py` tests every scenario without touching a light; `python check.py screen hue` runs only those. With
+Node, `node ui/3d/check-physics.js` and `node ui/3d/check-bodies.js` test the 3D room, and `python ui/3d/shot.py out.png
+"view=Room&hour=20"` takes a picture of it. Your own room can go in `data/room.json`; that file stays on your PC.
 
-This is version 7. Earlier versions are on the branches `v1-shot` to `v6-menus`.
+This is version 8. Earlier versions are on the branches `v1-shot` to `v7-live`.
 
 ---
+
+The 3D desk uses [cannon-es](https://github.com/pmndrs/cannon-es) for its physics (MIT license, in `ui/3d/vendor/`).
 
 Not affiliated with OpenRGB, Philips Hue, SteelSeries, Razer, Corsair or SignalRGB.
