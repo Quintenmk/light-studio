@@ -105,7 +105,7 @@ nothing.
 
 `python check.py` tests every scenario without touching a light; `python check.py screen hue` runs only those.
 
-Earlier versions are on the branches `v1-shot` to `v6-menus`.
+This is version 7. Earlier versions are on the branches `v1-shot` to `v6-menus`.
 
 ---
 

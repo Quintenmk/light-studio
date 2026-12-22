@@ -15,6 +15,7 @@ import paths
 import sim
 from shapes import on_grid
 
+SHOW_OLDER = False  # links on the menu to the earlier versions on this PC
 IN_USE = "Another version of Light Studio is using the lights. Close it first, then try again."
 
 
@@ -152,7 +153,7 @@ class App:
                 "apps": [{"name": a, "running": a in self.running_apps, "close": a in hub.store.close_apps,
                           "about": blocking.APPS[a][1]} for a in blocking.APPS
                          if a in self.running_apps or a in hub.store.close_apps],
-                "older": [] if self.demo else list(paths.versions()),
+                "older": list(paths.versions()) if SHOW_OLDER and not self.demo else [],
             }
 
     # ---- doing ----
