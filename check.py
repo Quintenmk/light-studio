@@ -11,6 +11,7 @@ import os
 import shutil
 import socket
 import struct
+import subprocess
 import sys
 import tempfile
 import threading
@@ -32,6 +33,7 @@ import orgb
 import paths
 import room
 import sim
+import web
 from app import App
 from hub import Hub, Store
 from live import Live
@@ -706,6 +708,36 @@ def check_hello():
     folder = Path(tempfile.mkdtemp(dir=FOLDER))
     paths.write_json(folder / "open.json", {"address": f"http://127.0.0.1:{stranger.getsockname()[1]}/?key=x"})
     assert not Window.already_open(folder, show=False)
+
+
+def check_taking_over():
+    """After an update, or a step back, opening Light Studio replaces the one that still runs, and the lights go back first."""
+    h = open_hub(sim.Sim)
+    window = Window(App(h, "full desk"), Path(tempfile.mkdtemp(dir=FOLDER)))
+    threading.Thread(target=window.server.serve_forever, daemon=True).start()
+    file = window.folder / "open.json"
+    for made, same in ((web.MADE, True), (web.MADE + 1, False), (None, False)):  # None: from before versions had this
+        paths.write_json(file, {"address": window.address, **({"made": made} if made else {})})
+        assert Window.already_open(window.folder, show=False) == same, made
+    window.server.shutdown()
+    window.app.close()
+    # another program with an icon of its own: never the real name here, or this would close your Light Studio
+    name, done = f"LightStudioCheck{os.getpid()}x", FOLDER / "given back.txt"
+    other = subprocess.Popen([sys.executable, "-B", "-c", f"""
+import desktop, pathlib, threading, time
+desktop.Tray.NAME, desktop.Tray._add, asked = {name!r}, lambda self: None, threading.Event()
+def leave():
+    time.sleep(0.5)
+    pathlib.Path({str(done)!r}).write_text("yes")
+    asked.set()
+tray = desktop.Tray(list, str, leave)
+print("ready", flush=True)
+asked.wait(20)
+"""], cwd=paths.HERE, stdout=subprocess.PIPE, text=True)
+    assert other.stdout.readline().strip() == "ready"
+    assert desktop.take_over(name + "nobody") and other.poll() is None, "closed the wrong one"
+    assert desktop.take_over(name) and other.poll() is not None and done.read_text() == "yes"
+    other.stdout.close()
 
 
 # ---- saved environments ------------------------------------------------------------------

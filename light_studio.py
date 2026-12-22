@@ -1,4 +1,4 @@
-"""Light Studio 8: one light show over any set of devices.
+"""Light Studio: one light show over any set of devices.
 
     pythonw light_studio.py                     your own lights
     pythonw light_studio.py --background        no window: lights on, and an icon next to the clock
@@ -14,6 +14,7 @@ import threading
 import time
 from pathlib import Path
 
+import desktop
 import hue
 import paths
 import sim
@@ -54,6 +55,7 @@ def main():
     else:
         if Window.already_open(folder, show=not options.background):
             return
+        desktop.take_over()
         from apex import Apex
         from orgb import OpenRGB
         hub = Hub(Store(), [OpenRGB, Apex, hue.Hue])

@@ -8,6 +8,7 @@ import threading
 import time
 import urllib.request
 import webbrowser
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -21,6 +22,9 @@ PAGE = {file.relative_to(paths.HERE / "ui").as_posix(): file.read_bytes() for fi
         if file.suffix in TYPES}
 MINE = paths.DATA / "pictures.js"  # pictures from your own photos, like stickers on your PC; they never leave this PC
 PAGE["3d/pictures.js"] = MINE.read_bytes() if MINE.exists() else b""
+# Which program this is. After an update, or a step back to an earlier version, the files say something else
+MADE = zlib.crc32(b"".join([file.read_bytes() for file in sorted([*paths.HERE.glob("*.py"), *paths.HERE.glob("calm/*.py")])] +
+                           [PAGE[name] for name in sorted(PAGE)]))
 FPS = 30
 HELLO = b"Light Studio"
 
@@ -123,7 +127,7 @@ class Server(ThreadingHTTPServer):
 
 class Window:
     """The page, the window that shows it, and the icon next to the clock."""
-    TITLE = "Light Studio 8"  # the same as in ui/index.html
+    TITLE = "Light Studio"  # the same as in ui/index.html
 
     def __init__(self, app, folder):
         self.app, self.folder = app, folder
@@ -141,9 +145,9 @@ class Window:
     # ---- opening ----
     @staticmethod
     def already_open(folder, show=True):
-        """A second start only brings back the window of the first."""
+        """A second start only brings back the window of the first, unless that one is another version."""
         open_now = paths.read_json(folder / "open.json")
-        if not open_now:
+        if not open_now or open_now.get("made") != MADE:
             return False
         try:
             address = str(open_now["address"])
@@ -221,7 +225,7 @@ class Window:
         a little before deciding that the window is closed."""
         threading.Thread(target=self.server.serve_forever, args=(0.1,), daemon=True).start()
         if show:
-            paths.write_json(self.folder / "open.json", {"address": self.address})
+            paths.write_json(self.folder / "open.json", {"address": self.address, "made": MADE})
             self.tray = tray(self.menu, self.about, self.leave)
             if not background:
                 self.left_at = time.perf_counter() + 60  # the browser may need a while, but not forever

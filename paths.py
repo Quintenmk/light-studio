@@ -64,11 +64,3 @@ def earlier(name):
         if data:
             return data
     return None
-
-
-def versions():
-    """Earlier versions of Light Studio on this PC: name -> its program."""
-    places = {"7": HERE.parent / "v7" / "light_studio.py", "6": HERE.parent / "v6" / "light_studio.py", "5": HERE.parent / "v5" / "light_studio.py",
-              "4": HERE.parents[1] / "light_studio.py"}
-    return {v: file for v, file in places.items() if file.exists() and
-            (v != "4" or (file.parent / "light_show.py").exists())}

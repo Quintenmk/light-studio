@@ -48,10 +48,16 @@ for function, result, *takes in (
         (user.SetForegroundWindow, W.BOOL, W.HWND),
         (user.EnumWindows, W.BOOL, EACH, W.LPARAM),
         (user.GetWindowTextW, C.c_int, W.HWND, W.LPWSTR, C.c_int),
+        (user.GetClassNameW, C.c_int, W.HWND, W.LPWSTR, C.c_int),
+        (user.GetWindowThreadProcessId, W.DWORD, W.HWND, C.POINTER(W.DWORD)),
+        (user.SendMessageTimeoutW, C.c_ssize_t, W.HWND, W.UINT, W.WPARAM, W.LPARAM, W.UINT, W.UINT, C.c_void_p),
         (user.IsWindowVisible, W.BOOL, W.HWND),
         (user.IsIconic, W.BOOL, W.HWND),
         (user.ShowWindow, W.BOOL, W.HWND, C.c_int),
         (shell.Shell_NotifyIconW, W.BOOL, W.DWORD, C.POINTER(IconData)),
+        (kernel.OpenProcess, W.HANDLE, W.DWORD, W.BOOL, W.DWORD),
+        (kernel.WaitForSingleObject, W.DWORD, W.HANDLE, W.DWORD),
+        (kernel.CloseHandle, W.BOOL, W.HANDLE),
         (kernel.GetModuleHandleW, W.HANDLE, W.LPCWSTR)):
     function.restype, function.argtypes = result, takes
 
@@ -61,8 +67,9 @@ class Tray:
 
     menu():   its lines as (text, what it does, ticked), or None for a divider. A click does the first.
     about():  what it says when you point at it.
-    leave():  Windows is shutting down; return only when everything is put away.
+    leave():  Windows is shutting down, or another version takes over; return only when everything is put away.
     """
+    NAME = "LightStudioTray"  # how versions find each other: keep it
 
     def __init__(self, menu, about, leave):
         self.menu, self.about, self.leave = menu, about, leave
@@ -108,7 +115,7 @@ class Tray:
     def _run(self, ready):
         try:
             self.proc = PROC(self._message)  # kept here: Windows calls it for as long as the window exists
-            module, name = kernel.GetModuleHandleW(None), f"LightStudioTray{id(self)}"
+            module, name = kernel.GetModuleHandleW(None), f"{self.NAME}{id(self)}"
             user.RegisterClassW(WindowClass(proc=self.proc, module=module, name=name))
             self.window = user.CreateWindowExW(0, name, name, 0, 0, 0, 0, 0, None, None, module, None)
             self.restarted = user.RegisterWindowMessageW("TaskbarCreated")
@@ -166,9 +173,10 @@ def bring_forward(title):
 
     @EACH
     def look(window, _):
-        text = C.create_unicode_buffer(200)
+        text, kind = C.create_unicode_buffer(200), C.create_unicode_buffer(60)
         user.GetWindowTextW(window, text, 200)
-        if text.value == title and user.IsWindowVisible(window):
+        user.GetClassNameW(window, kind, 60)  # a browser: a folder can be called Light Studio too
+        if text.value == title and kind.value.startswith("Chrome_") and user.IsWindowVisible(window):
             found.append(window)
         return True
     user.EnumWindows(look, 0)
@@ -177,6 +185,30 @@ def bring_forward(title):
             user.ShowWindow(window, 9)
         user.SetForegroundWindow(window)
     return bool(found)
+
+
+def take_over(name=Tray.NAME, patience=10):
+    """Let any other Light Studio give the lights back and quit, the way it does when Windows shuts down. This is how
+    a new version takes the place of the old one. False if one is still there afterwards."""
+    others = []
+
+    @EACH
+    def look(window, _):
+        kind, process = C.create_unicode_buffer(60), W.DWORD()
+        user.GetClassNameW(window, kind, 60)
+        user.GetWindowThreadProcessId(window, process)
+        if kind.value.startswith(name) and process.value != kernel.GetCurrentProcessId():
+            others.append((window, process.value))
+        return True
+    user.EnumWindows(look, 0)
+    gone = True
+    for window, process in others:
+        handle = kernel.OpenProcess(0x100000, False, process)  # only to see when it is gone
+        user.SendMessageTimeoutW(window, END_SESSION, 1, 0, 2, 6000, None)
+        if handle:
+            gone = kernel.WaitForSingleObject(handle, int(patience * 1000)) == 0 and gone
+            kernel.CloseHandle(handle)
+    return gone
 
 
 # ---- starting along with Windows ------------------------------------------------------------

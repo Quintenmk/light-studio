@@ -109,7 +109,7 @@ function when(node, key, build) {
 }
 
 function home() {
-  when($("home"), [S.environments.map(e => e.name), S.current, S.older, S.devices.map(d => d.id), S.lit], () => [
+  when($("home"), [S.environments.map(e => e.name), S.current, S.devices.map(d => d.id), S.lit], () => [
     el("h1", {}, "Light Studio"),
     el("section", { class: "block" }, el("h2", {}, "Environments"), el("div", { class: "envs" },
       S.environments.map(e => el("button", { class: "envcard", onclick: async () => { if (await act("open", { name: e.name })) show("env"); } },
@@ -117,8 +117,7 @@ function home() {
           el("p", { class: "dim" }, e.name === S.current && S.lit ? "Lights are on" : `${e.places.length} device${e.places.length === 1 ? "" : "s"}`)))),
       button("+ New environment", newEnvironment, "envcard new"))),
     el("section", { class: "block" }, el("h2", {}, "More"), el("div", { class: "later" }, ...[1, 2, 3].map(() => el("div", {}, "Coming later")))),
-    el("footer", { class: "end" }, button("Check your lights", () => { firstCheck = false; show("check"); }, "link"),
-      ...S.older.map(v => button(`Open version ${v}`, () => act("older", { version: v }), "link"))),
+    el("footer", { class: "end" }, button("Check your lights", () => { firstCheck = false; show("check"); }, "link")),
   ]);
   drawn = view;
 }

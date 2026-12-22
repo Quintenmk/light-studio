@@ -63,12 +63,13 @@ function target(id) {
 // ---- looking around and moving ----
 const canvas3 = $("room"), spotOf = e => { const r = canvas3.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
 canvas3.addEventListener("pointerdown", e => {
-  if (!room3 || r3.press) return; if (/INPUT|SELECT/.test(document.activeElement?.tagName)) document.activeElement.blur(); document.querySelector(".menu")?.remove();
+  if (!room3?.from || r3.press) return; if (/INPUT|SELECT/.test(document.activeElement?.tagName)) document.activeElement.blur(); document.querySelector(".menu")?.remove();
   const [x, y] = spotOf(e), hit = e.button === 0 && !e.shiftKey && !S.example.length ? r3.physics.pick(...room3.ray(x, y)) : null;
   r3.press = { x, y, hit, moved: false, pan: e.button !== 0 || e.shiftKey, free: e.altKey }; try { canvas3.setPointerCapture(e.pointerId); } catch { /* a made-up event */ }
 });
 canvas3.addEventListener("pointermove", e => {
-  if (!room3) return; const [x, y] = spotOf(e), p = r3.press;
+  if (!room3?.from) return; // not drawn yet
+  const [x, y] = spotOf(e), p = r3.press;
   if (!p) { canvas3.style.cursor = !S.example.length && r3.physics.pick(...room3.ray(x, y)) ? "grab" : "default"; return; }
   const dx = x - p.x, dy = y - p.y; if (!p.moved && Math.hypot(dx, dy) < 4) return;
   if (!p.moved && p.hit) { rememberRoom(); r3.physics.grab(p.hit.id, p.hit.point); picked = null; $("tools").hidden = true; }

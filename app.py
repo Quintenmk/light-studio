@@ -1,7 +1,5 @@
 """What the window can show and do. Each do_... method is one thing you can press."""
 import math
-import subprocess
-import sys
 import threading
 import time
 
@@ -16,7 +14,6 @@ import room
 import sim
 from shapes import on_grid
 
-SHOW_OLDER = False  # links on the menu to the earlier versions on this PC
 IN_USE = "Another version of Light Studio is using the lights. Close it first, then try again."
 
 
@@ -157,7 +154,6 @@ class App:
                 "apps": [{"name": a, "running": a in self.running_apps, "close": a in hub.store.close_apps,
                           "about": blocking.APPS[a][1]} for a in blocking.APPS
                          if a in self.running_apps or a in hub.store.close_apps],
-                "older": list(paths.versions()) if SHOW_OLDER and not self.demo else [],
             }
 
     # ---- doing ----
@@ -404,17 +400,3 @@ class App:
         h = self.hue_source()
         if h and h.conf and id in [i for i, _ in h.areas]:
             h.connect_to({**h.conf, "area": id})
-
-    # leaving
-    def do_older(self, version):
-        """Close this version and open an earlier one; each keeps its own settings."""
-        file = paths.versions().get(version)
-        if not file or self.demo:
-            return {"error": "That version is not on this PC."}
-
-        def leave():
-            self.window.closing.set()
-            self.close()
-            subprocess.Popen([sys.executable, str(file)], cwd=file.parent)
-        threading.Thread(target=leave).start()
-        return None
