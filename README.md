@@ -13,13 +13,12 @@ really stand:
 - **Pulse** grows a ring from the middle that lights everything it reaches.
 - **Screen** spreads the colors on your main screen over the whole desk.
 
-Five calm effects are slow and soft. Speed them up if you want more life, down to about one second:
+Four calm effects are slow and soft. Speed them up if you want more life, down to about one second:
 
 - **Drift** slides wide, soft bands of color across the desk, or lets them stand still.
 - **Breathe** makes the whole desk slowly brighter and dimmer.
 - **Embers** lets a few keys at a time glow up and fade, while the lamps stay warm and steady.
 - **Tide** rolls a soft glow over the desk, rests, and rolls it back.
-- **Sunset** goes from warm white through orange to a dim red, and stays there.
 
 Save several environments, change everything while the lights run, and unplug a device mid-show
 without stopping the rest. Close the window and the lights stay on: Light Studio waits next to the clock

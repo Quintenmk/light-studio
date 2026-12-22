@@ -111,8 +111,7 @@ def check_effects(setups=None):
 
 def check_calm(mode):
     """A calm effect is slow until you speed it up, never goes dark on any setup, and does what it promises."""
-    pace = {"drift": ("drift_speed", 1), "breathe": ("breathe_time", 2), "embers": ("embers_time", 2), "tide": ("tide_speed", 1),
-            "sunset": ("sunset_minutes", 2)}[mode]  # the setting, and which of its ends is the slow one
+    pace = {"drift": ("drift_speed", 1), "breathe": ("breathe_time", 2), "embers": ("embers_time", 2), "tide": ("tide_speed", 1)}[mode]  # the setting, and which of its ends is the slow one
     spec = calm.EFFECTS[mode].SETTINGS
     corners = [{}] + [dict(zip(spec, ends)) for ends in itertools.product(*((v[1], v[2]) for v in spec.values()))]
     for name in sim.SETUPS:
@@ -122,8 +121,7 @@ def check_calm(mode):
             for colors in (["#ff0000", "#00ff00", "#0000ff"], ["#ffffff", "#0000ff"])[:1 if n else 2]:
                 s = E.Settings({"mode": mode, "palette": "custom", "custom_colors": colors, "color_mode": "alternate", **corner})
                 slow = not corner or corner[pace[0]] == spec[pace[0]][pace[1]]
-                length = 60 * getattr(s, "sunset_minutes")
-                for start, seconds in ((0, 40 if name == "full desk" else 8), (length - 4, 8), (3e6, 5)):
+                for start, seconds in ((0, 40 if name == "full desk" else 8), (1796, 8), (3e6, 5)):
                     last = None
                     for i in range(int(seconds * 15)):
                         now = E.render(h.scene, s, start + i / 15, leds, h.live)
@@ -159,7 +157,7 @@ def check_fade():
         app.do("set", {"name": "mode", "value": "drift"})
         clock[0] += 50
         last = h.show(h.scene, leds, clock[0])
-        steps = [("drift_speed", 0.5 + i / 10) for i in range(20)] + [("mode", m) for m in ("breathe", "embers", "tide", "sunset", "drift")] + [("palette", "fire")]
+        steps = [("drift_speed", 0.5 + i / 10) for i in range(20)] + [("mode", m) for m in ("breathe", "embers", "tide", "drift")] + [("palette", "fire")]
         for name, value in steps:
             app.do("set", {"name": name, "value": value})
             for i in range(2 if name == "drift_speed" else 120):
@@ -223,17 +221,6 @@ def promise_tide(scene, _look, bright, keys, _small):
     assert min(line[far:]) < min(line) + 3, "it never comes back"
     assert len(turns) < 14, turns
     assert max(max(bright(i / 2)) for i in range(80)) > 0.75
-
-
-def promise_sunset(scene, look, _bright, _keys, _small):
-    """Warm white, orange, dim red, and then nothing changes any more."""
-    first, half, last = (look(t * 60, scene.leds)[0] for t in (0, 15, 30))
-    assert first[0] > 0.9 and first[2] > 0.35 and first[0] > first[1] > first[2], first
-    assert half[0] > 0.4 and half[0] > 1.5 * half[1] > 2 * half[2], half
-    assert abs(max(last) - 0.2) < 0.02 and last[1] < 0.25 * last[0] and last[2] < 0.1 * last[0], last
-    assert look(30 * 60, scene.leds) == look(90 * 60, scene.leds)
-    line = [max(look(i * 30, scene.leds)[0]) for i in range(61)]
-    assert all(b <= a + 1e-6 for a, b in zip(line, line[1:])), "it gets brighter again"
 
 
 def check_pulse():

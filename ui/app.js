@@ -5,10 +5,10 @@ const KEY = new URLSearchParams(location.search).get("key"), PAGE = Math.random(
 const $ = id => document.getElementById(id);
 const MODES = { shot: ["Shot", "Fires across the desk"], surge: ["Surge", "A wave from side to side"], pulse: ["Pulse", "A ring from the middle"],
   screen: ["Screen", "The colors on your screen"], drift: ["Drift", "Soft bands of color"], breathe: ["Breathe", "Brighter and dimmer"],
-  embers: ["Embers", "Keys that glow and fade"], tide: ["Tide", "Rolls over and back"], sunset: ["Sunset", "Ends in a dim red"] };
-const GROUPS = { Lively: ["shot", "surge", "pulse", "screen"], Calm: ["drift", "breathe", "embers", "tide", "sunset"] };
-const OWN = { screen: "They come from your screen.", embers: "Embers has its own warm colors.", sunset: "Sunset has its own colors." };
-const FOLLOWS = { sunset: "Begins when you choose it or start the lights. Choose it again to start over.", screen: "Follows your main screen. Nothing is recorded or sent." };
+  embers: ["Embers", "Keys that glow and fade"], tide: ["Tide", "Rolls over and back"] };
+const GROUPS = { Lively: ["shot", "surge", "pulse", "screen"], Calm: ["drift", "breathe", "embers", "tide"] };
+const OWN = { screen: "They come from your screen.", embers: "Embers has its own warm colors." };
+const FOLLOWS = { screen: "Follows your main screen. Nothing is recorded or sent." };
 const pct = v => Math.round(v * 100) + "%", sec = v => v.toFixed(1) + " s", num = n => v => v.toFixed(n);
 const SLIDERS = {
   charge: ["Charge-up", sec], shot_speed: ["Bullet speed", v => v + " keys/s"], after: ["Pause after the hit", sec],
@@ -18,7 +18,6 @@ const SLIDERS = {
   drift_speed: ["Speed", v => v ? v.toFixed(1) + " keys/s" : "Still"], drift_width: ["Band width", v => v + " keys"],
   breathe_time: ["One breath", v => v + " s"], breathe_depth: ["Depth", pct], embers_amount: ["Glowing keys", pct], embers_time: ["Glow time", v => v + " s"],
   tide_speed: ["Speed", v => v.toFixed(1) + " keys/s"], tide_width: ["Softness", v => v + " keys"],
-  sunset_minutes: ["Duration", v => v + " min"], sunset_end: ["Brightness at the end", pct],
   screen_calm: ["Smoothness", v => v ? v.toFixed(2) + " s" : "Off"], screen_boost: ["Color strength", pct],
   color_drift: ["Drift speed", num(3)], tail_shift: ["Tail color shift", num(2)], brightness: ["Brightness", pct], hue_brightness: ["Hue brightness", pct],
 };
