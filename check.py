@@ -232,6 +232,22 @@ def check_pulse():
     for i in range(300):
         assert len(set(E.render(h.scene, s, 5 + i / 30, stand.leds))) == 1, i
     h.close()
+    # everything around the keyboard pulses together, however far it stands and however slow the ring is
+    for setup in ("real models", "no keyboard", "six lamps", "led strips", "two of the same"):
+        h = open_hub(lambda x, n=setup: sim.Sim(x, n))
+        for i, uid in enumerate(h.scene.places):
+            p = h.scene.places[uid]
+            if p.unit.kind != "keyboard":
+                h.change(uid, x=p.x + (-25 if p.x < 9 else 12) - 3 * i, y=p.y - 4 * i)
+        s = E.Settings({"mode": "pulse", "pulse_step": 0.22, "pulse_interval": 3.0, "palette": "custom", "custom_colors": ["#ffffff"]})
+        scene, first = h.scene, {}
+        for i in range(400):
+            for led, color in zip(scene.leds, E.render(scene, s, i / 100, scene.leds)):
+                if color[0] > 0.5 and led.place.unit.kind != "keyboard":
+                    first.setdefault(led.place.id, i / 100)
+        assert len(first) == sum(p.unit.kind != "keyboard" for p in scene.places.values()), (setup, first)
+        assert max(first.values()) - min(first.values()) <= 0.02, (setup, first)
+        h.close()
 
 
 def check_route():

@@ -212,6 +212,13 @@ class Scene:
         else:
             xs, ys = [led.x for led in self.leds] or [0], [led.y for led in self.leds] or [0]
             self.cx, self.cy = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
+        # Pulse: once its ring leaves the device in the middle, it reaches all others at the same moment, however far
+        # they stand. rim: how far that is; early: how much sooner the ring is at a device than its distance says
+        reach = {p: [math.hypot(led.x - self.cx, led.y - self.cy) for led in p.leds] if p.long else
+                 [math.hypot(p.x - self.cx, p.y - self.cy)] for p in places}
+        self.rim = max(math.hypot(led.x - self.cx, led.y - self.cy) for led in middle.leds) if middle else 0.0
+        self.early = {p: 0.0 if p is middle else min(d) - self.rim for p, d in reach.items()}
+        self.outermost = max(max(d) - self.early[p] for p, d in reach.items())
         self._areas = {}
 
     def areas(self, columns, rows):
@@ -333,17 +340,18 @@ PULSE_HANDOVER = 0.12  # seconds a small device takes to let go of a color befor
 
 class Ring:
     """A glow that grows until it is as thick as the ring, then lets go of the middle and travels
-    outwards; it crosses long devices, and small ones light up as its front reaches them."""
+    outwards; it crosses long devices, and small ones light up as its front reaches them. Everything
+    around the device in the middle is reached at once (see Scene.rim)."""
 
     def __init__(self, scene, s, front, color):
-        self.x, self.y, self.front, self.color, self.s = scene.cx, scene.cy, front, color, s
+        self.x, self.y, self.early, self.front, self.color, self.s = scene.cx, scene.cy, scene.early, front, color, s
 
     def apply(self, leds, acc):
         front, thick, s = self.front, self.s.pulse_thickness, self.s
         back = front - thick  # below 0 while it still grows: then there is no hole in the middle yet
         for led, a in zip(leds, acc):
             spot = led if led.place.long else led.place  # a small device lights up as one
-            d = math.hypot(spot.x - self.x, spot.y - self.y)
+            d = math.hypot(spot.x - self.x, spot.y - self.y) - self.early[led.place]
             if d > front:
                 g = math.exp(-((d - front) / PULSE_EDGE) ** 2)
             elif not led.place.long:  # reached: glow, then fade, and let go just before the next pulse
@@ -469,9 +477,8 @@ def one_surge(sc, s, now, k, start, pal, out):
 
 
 def pulse(sc, s, t, pal, _live):
-    small = [math.hypot(p.x - sc.cx, p.y - sc.cy) for p in sc.places.values() if not p.long]
-    farthest = 3 + max(math.hypot(led.x - sc.cx, led.y - sc.cy) for led in sc.leds)
-    life = farthest * s.pulse_step + 4 * PULSE_GLOW
+    small = [math.hypot(p.x - sc.cx, p.y - sc.cy) - sc.early[p] for p in sc.places.values() if not p.long]
+    life = (3 + sc.outermost) * s.pulse_step + 4 * PULSE_GLOW
     interval = s.pulse_interval
     n = int(t // interval)
     out = []

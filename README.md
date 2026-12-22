@@ -10,7 +10,7 @@ them that way:
 
 - **Shot** charges up at one end of the desk and fires into the other.
 - **Surge** sends a wave from side to side.
-- **Pulse** grows a ring from the middle that lights everything it reaches.
+- **Pulse** grows a ring over the keyboard, and everything around it lights up together as the ring leaves it.
 - **Screen** spreads the colors on your main screen over the whole desk.
 
 Four calm effects are slow and soft. Speed them up if you want more life, down to about one second:
