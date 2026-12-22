@@ -3,7 +3,7 @@
 One light show across every light on your desk: keyboard, mouse, headset stand, LED strips and
 Philips Hue, moving together. For Windows.
 
-![A desk in Light Studio: a headset stand, keyboard, mouse and two light bars lit by the Pulse effect](docs/desk.jpg)
+![A desk in Light Studio: a headset stand, keyboard, mouse and two light bars on a grid, in soft purple and pink](docs/desk.jpg)
 
 You place your devices on a picture of your desk, and the effects travel across them the way they
 really stand:

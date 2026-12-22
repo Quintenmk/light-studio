@@ -15,7 +15,8 @@ from urllib.parse import parse_qs, urlparse
 import desktop
 import paths
 
-UI = paths.HERE / "ui"
+# The page as it was when this program started: an update while it runs may not change only half of it
+PAGE = {file.name: file.read_bytes() for file in (paths.HERE / "ui").iterdir() if file.is_file()}
 TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml"}
 FPS = 30
 HELLO = b"Light Studio"
@@ -48,10 +49,10 @@ class Handler(BaseHTTPRequestHandler):
             if not self._mine(asked.get("key", [""])[0]):
                 return self._reply(403)
             return self._events(asked.get("page", [""])[0]) if url.path == "/events" else self._reply(200, HELLO)
-        file = UI / ("index.html" if url.path == "/" else Path(url.path).name)
-        if self.headers.get("Host") != self.server.window.host or not file.is_file():
+        name = "index.html" if url.path == "/" else url.path[1:]
+        if self.headers.get("Host") != self.server.window.host or name not in PAGE:
             return self._reply(404)
-        return self._reply(200, file.read_bytes(), TYPES.get(file.suffix, "application/octet-stream"))
+        return self._reply(200, PAGE[name], TYPES.get(Path(name).suffix, "application/octet-stream"))
 
     def do_POST(self):
         body = self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 1 << 20))
