@@ -1,7 +1,7 @@
 """Drift: wide, soft bands of color that slide across the desk."""
 import math
 
-SETTINGS = {"drift_speed": (0.5, 0.0, 3.0, 0.1), "drift_width": (24, 10, 60, 2)}
+SETTINGS = {"drift_speed": (0.5, 0.0, 20.0, 0.1), "drift_width": (24, 10, 60, 2)}
 OWN_COLORS = False
 SWELL = 0.05  # the light dips a little between two bands, so that even a single color drifts
 DARKEST = 0.15  # a darker color of your own is shown this bright
@@ -9,7 +9,6 @@ DARKEST = 0.15  # a darker color of your own is shown this bright
 
 def colors(scene, s, t, leds, pal):
     # Colors are mixed as squares, which keeps the light even: halfway from red to green is yellow, not brown.
-    # It also keeps the fastest change (10 keys wide, 3 keys/s) under 0.7 per second, whatever the palette.
     stops = []
     for color in pal.stops:
         lift = max(0.0, DARKEST - max(color))

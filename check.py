@@ -110,7 +110,9 @@ def check_effects(setups=None):
 
 
 def check_calm(mode):
-    """A calm effect never flashes or goes dark, at any setting and on every setup, and does what it promises."""
+    """A calm effect is slow until you speed it up, never goes dark on any setup, and does what it promises."""
+    pace = {"drift": ("drift_speed", 1), "breathe": ("breathe_time", 2), "embers": ("embers_time", 2), "tide": ("tide_speed", 1),
+            "sunset": ("sunset_minutes", 2)}[mode]  # the setting, and which of its ends is the slow one
     spec = calm.EFFECTS[mode].SETTINGS
     corners = [{}] + [dict(zip(spec, ends)) for ends in itertools.product(*((v[1], v[2]) for v in spec.values()))]
     for name in sim.SETUPS:
@@ -119,6 +121,7 @@ def check_calm(mode):
         for n, corner in enumerate(corners):
             for colors in (["#ff0000", "#00ff00", "#0000ff"], ["#ffffff", "#0000ff"])[:1 if n else 2]:
                 s = E.Settings({"mode": mode, "palette": "custom", "custom_colors": colors, "color_mode": "alternate", **corner})
+                slow = not corner or corner[pace[0]] == spec[pace[0]][pace[1]]
                 length = 60 * getattr(s, "sunset_minutes")
                 for start, seconds in ((0, 40 if name == "full desk" else 8), (length - 4, 8), (3e6, 5)):
                     last = None
@@ -128,7 +131,7 @@ def check_calm(mode):
                         assert len(now) == len(leds) and all(0 <= v <= 1 for c in now for v in c), where
                         assert min((max(c) for c in now), default=1) >= 0.1, ("goes dark", *where)
                         for a, b in zip(now, last or now):
-                            assert max(abs(x - y) for x, y in zip(a, b)) * 15 <= 0.8, ("too fast", *where, a, b)
+                            assert max(abs(x - y) for x, y in zip(a, b)) * 15 <= (0.8 if slow else 5), ("too fast", *where, a, b)
                         last = now
                 # each device is asked for separately, and must show the same picture
                 assert all(E.render(h.scene, s, 77.7, p.leds, h.live) == [c for c, li in zip(E.render(h.scene, s, 77.7, leds, h.live), leds)

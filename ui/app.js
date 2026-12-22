@@ -22,6 +22,7 @@ const SLIDERS = {
   screen_calm: ["Smoothness", v => v ? v.toFixed(2) + " s" : "Off"], screen_boost: ["Color strength", pct],
   color_drift: ["Drift speed", num(3)], tail_shift: ["Tail color shift", num(2)], brightness: ["Brightness", pct], hue_brightness: ["Hue brightness", pct],
 };
+const FINE = ["drift_speed", "tide_speed"]; // most of the slider is for the slow end
 const KIND = { "led strip": "LED strip", "drive": "Drive", "other": "Something else", "memory": "Memory (RAM)" };
 const kindName = k => KIND[k] || k[0].toUpperCase() + k.slice(1);
 const TOUR = [
@@ -182,10 +183,12 @@ function environment() {
 function slider(name) {
   const [label, text, back] = SLIDERS[name], [low, high, step] = S.specs[name], value = S.settings[name];
   const out = el("output", {}, text(value)), id = "s_" + name;
-  const flip = v => back ? low + high - v : v;
-  const input = el("input", { type: "range", id, min: low, max: high, step, value: flip(value) });
+  const fine = FINE.includes(name), flip = v => back ? low + high - v : v; // flip: value to place on the slider, and back
+  const place = v => fine ? low + (high - low) * Math.sqrt((v - low) / (high - low)) : flip(v);
+  const read = p => fine ? Number((low + Math.round((high - low) * ((p - low) / (high - low)) ** 2 / step) * step).toFixed(6)) : flip(p);
+  const input = el("input", { type: "range", id, min: low, max: high, step: fine ? "any" : step, value: place(value) });
   const paint = () => input.style.setProperty("--at", (input.value - low) / (high - low) * 100 + "%");
-  input.addEventListener("input", () => { const v = flip(Number(input.value)); out.textContent = text(v); paint(); S.settings[name] = v; act("set", { name, value: v }); });
+  input.addEventListener("input", () => { const v = read(Number(input.value)); out.textContent = text(v); paint(); S.settings[name] = v; act("set", { name, value: v }); });
   paint();
   return el("div", { class: "slider" }, el("label", { for: id }, label, out), input);
 }

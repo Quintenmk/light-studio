@@ -1,7 +1,7 @@
 """Breathe: the whole desk gets brighter and dimmer together."""
 from math import cos, tau
 
-SETTINGS = {"breathe_time": (10, 6, 20, 1), "breathe_depth": (0.6, 0.2, 0.8, 0.05)}
+SETTINGS = {"breathe_time": (10.0, 1.0, 20.0, 0.5), "breathe_depth": (0.6, 0.2, 0.8, 0.05)}
 OWN_COLORS = False
 BREATHS = 6  # per palette color
 SHIFT = 0.01  # how far the color lags per key along the route, as part of the way to the next color

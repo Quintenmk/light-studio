@@ -1,10 +1,10 @@
 """Tide: a soft glow that rolls across the desk, rests, and rolls back."""
 from math import cos, floor, pi, sin, sqrt
 
-SETTINGS = {"tide_speed": (3.0, 1.0, 8.0, 0.5), "tide_width": (14, 6, 30, 1)}
+SETTINGS = {"tide_speed": (3.0, 1.0, 30.0, 0.5), "tide_width": (14, 6, 30, 1)}
 OWN_COLORS = False
-REST = 1.5  # seconds at each end
-RISE = 2.5  # a light takes at least this many seconds from dim to bright
+REST = 1.5  # seconds at each end, or less when it rolls fast
+RISE = 0.4  # a light takes at least this many seconds from dim to bright
 LOW = 0.25  # the glow that is always there
 DRIFT = 0.04  # palette colors per second
 LEAN = 0.3  # how far the front of the glow is ahead in the palette, in colors; its back is as far behind
@@ -27,8 +27,9 @@ def colors(scene, s, t, leds, pal):
     begin = min(begin, end - width)  # on a small desk it comes in from outside, so the light there swells and sinks
 
     crossing = (end - begin) / speed
-    n = floor(t / (crossing + REST))
-    f = min(1.0, (t - n * (crossing + REST)) / crossing)
+    whole = crossing + min(REST, crossing / 5)
+    n = floor(t / whole)
+    f = min(1.0, (t - n * whole) / crossing)
     far = f * f * (3 - 2 * f)
     middle = end + (begin - end) * far if n % 2 else begin + (end - begin) * far
     lean = LEAN * 4 * f * (1 - f) * (-1 if n % 2 else 1)  # none at rest, so it can turn round unseen

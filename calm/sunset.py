@@ -1,6 +1,6 @@
 """Sunset: from warm white through orange to a dim red, and then it stays dim."""
 
-SETTINGS = {"sunset_minutes": (30, 5, 60, 5), "sunset_end": (0.2, 0.15, 0.5, 0.05)}
+SETTINGS = {"sunset_minutes": (30, 1, 60, 1), "sunset_end": (0.2, 0.15, 0.5, 0.05)}
 OWN_COLORS = True
 
 # Warm white, gold, orange, ember, deep red. Green and blue only ever go down, blue ahead of green, so no step

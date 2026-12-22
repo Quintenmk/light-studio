@@ -13,7 +13,7 @@ really stand:
 - **Pulse** grows a ring from the middle that lights everything it reaches.
 - **Screen** spreads the colors on your main screen over the whole desk.
 
-Five calm effects never flash, at any setting:
+Five calm effects are slow and soft. Speed them up if you want more life, down to about one second:
 
 - **Drift** slides wide, soft bands of color across the desk, or lets them stand still.
 - **Breathe** makes the whole desk slowly brighter and dimmer.

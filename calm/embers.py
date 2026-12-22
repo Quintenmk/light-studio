@@ -3,7 +3,7 @@ import math
 import zlib
 from functools import lru_cache
 
-SETTINGS = {"embers_amount": (0.25, 0.05, 0.6, 0.05), "embers_time": (6, 4, 15, 1)}
+SETTINGS = {"embers_amount": (0.25, 0.05, 0.6, 0.05), "embers_time": (6.0, 1.0, 15.0, 0.5)}
 OWN_COLORS = True
 DIM = 0.2  # as dark as the bed gets
 
@@ -35,7 +35,7 @@ def warm(level):
 
 def colors(scene, s, t, leds, pal):
     length = s.embers_time
-    rise = max(2.0, 0.4 * length)  # like real embers: they cool slower than they light up
+    rise = 0.4 * length  # like real embers: they cool slower than they light up
     out = []
     for led in leds:
         place = led.place
