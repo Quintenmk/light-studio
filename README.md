@@ -113,7 +113,7 @@ nothing.
 Node, `node ui/3d/check-physics.js` and `node ui/3d/check-bodies.js` test the 3D room, and `python ui/3d/shot.py out.png
 "view=Room&hour=20"` takes a picture of it. Your own room can go in `data/room.json`; that file stays on your PC.
 
-Every earlier version is in the history of this repository. If you update Light Studio, or go back, open it again:
+Earlier versions are in the history of this repository, as the tags `v1` to `v7`. If you update Light Studio, or go back, open it again:
 it closes the one that still runs and takes its place.
 
 ---
